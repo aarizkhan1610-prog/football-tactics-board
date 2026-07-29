@@ -1,0 +1,5 @@
+# Training dependencies. Install on a GPU machine (or Colab):
+#   pip install -r requirements-train.txt
+ultralytics==8.3.0     # YOLOv8 training (detect + pose)
+roboflow==1.1.48       # pull ready-made annotated datasets
+torch==2.4.1           # install the CUDA build on a GPU box for real speed

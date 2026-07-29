@@ -1,0 +1,5 @@
+# Drop trained weights here (gitignored):
+#   players.pt   — YOLOv8 fine-tuned on football (player/goalkeeper/referee)
+#   ball.pt      — YOLOv8 trained on the ball only
+#   pitch.pt     — YOLOv8-pose for pitch keypoints
+# See ../README.md and ../../docs/CV_ARCHITECTURE.md §4 for how to obtain/train them.

@@ -1,0 +1,6 @@
+# API skeleton — lightweight, installs fast, lets the service run and serve the
+# job contract without any ML deps. Real inference needs requirements-cv.txt.
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+pydantic==2.9.2
+numpy==2.1.1

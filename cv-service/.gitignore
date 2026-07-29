@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Model weights live here but are large — download/train them separately.
+models/*.pt
+models/*.onnx

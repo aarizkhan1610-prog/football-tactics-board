@@ -1,0 +1,13 @@
+# Heavy ML dependencies for real inference. Install on a machine with a GPU
+# (CUDA) for usable throughput:  pip install -r requirements-cv.txt
+#
+# Kept separate from requirements.txt so the API skeleton can run and be
+# integration-tested without pulling ~2GB of torch/CUDA wheels.
+
+ultralytics==8.3.0        # YOLOv8 detection + pose (players, ball, pitch keypoints)
+supervision==0.24.0       # ByteTrack tracker + annotation helpers
+torch==2.4.1              # backend for ultralytics + SigLIP (install CUDA build for GPU)
+transformers==4.44.2      # SigLIP image embeddings for team classification
+umap-learn==0.5.6         # dimensionality reduction before clustering
+scikit-learn==1.5.2       # KMeans team clustering
+opencv-python==4.10.0.84  # frame decode, homography (cv2.findHomography)
