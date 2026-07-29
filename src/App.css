@@ -885,6 +885,29 @@
   border-radius: 6px;
 }
 
+/* Team split (kit clustering) */
+.team-split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.team-split-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.team-split-label {
+  font-size: 11px;
+  color: #c7ccd6;
+}
+.team-split-pct {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: #e6e8ee;
+}
+
 /* CV suggestions */
 .cv-toggle-row {
   display: flex;

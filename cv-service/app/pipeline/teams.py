@@ -13,10 +13,13 @@ def _load_embedder():
     global _embedder
     if _embedder is None:
         import torch  # type: ignore
-        from transformers import AutoModel, AutoProcessor  # type: ignore
+        # Image processor only — SigLIP's full AutoProcessor also loads the text
+        # tokenizer (needs SentencePiece), which we never use: team clustering
+        # runs purely on image embeddings via get_image_features.
+        from transformers import AutoImageProcessor, AutoModel  # type: ignore
 
         model = AutoModel.from_pretrained("google/siglip-base-patch16-224")
-        processor = AutoProcessor.from_pretrained("google/siglip-base-patch16-224")
+        processor = AutoImageProcessor.from_pretrained("google/siglip-base-patch16-224")
         _embedder = (model, processor, torch)
     return _embedder
 
@@ -32,6 +35,32 @@ def embed_crops(crops: list["object"]):
     with torch.no_grad():
         feats = model.get_image_features(**inputs)
     return feats.cpu().numpy()
+
+
+def dominant_hex(crops: list["object"]) -> str:
+    """Median jersey color of a set of RGB crops, as a #rrggbb hex string.
+
+    Samples the torso band (central width, upper-middle height) of each crop to
+    avoid grass/skin, then takes the median across crops so a few odd frames
+    don't skew the color. Falls back to grey if crops are unusable.
+    """
+    import numpy as np
+
+    torso = []
+    for c in crops:
+        if c is None or getattr(c, "size", 0) == 0:
+            continue
+        h, w = c.shape[:2]
+        if h < 4 or w < 4:
+            continue
+        band = c[int(0.20 * h):int(0.55 * h), int(0.25 * w):int(0.75 * w)]
+        if band.size == 0:
+            continue
+        torso.append(band.reshape(-1, 3).mean(axis=0))
+    if not torso:
+        return "#888888"
+    r, g, b = np.median(np.stack(torso), axis=0).astype(int).clip(0, 255)
+    return f"#{r:02x}{g:02x}{b:02x}"
 
 
 def cluster_two_teams(embeddings) -> list[int]:

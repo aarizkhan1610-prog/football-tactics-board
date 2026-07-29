@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import settings
-from . import detection, tracking, pitch, events as event_rules
+from . import detection, tracking, pitch, teams as team_cls, events as event_rules
 from .schema import AnalysisResult, empty_result, HEATMAP_COLS, HEATMAP_ROWS
 
 log = logging.getLogger("cv.runner")
@@ -20,6 +20,9 @@ log = logging.getLogger("cv.runner")
 # Classes that count as "outfield + keeper presence" for positional aggregates.
 ON_PITCH_CLASSES = {"player", "goalkeeper"}
 MAX_ACTIVITY_POINTS = 400  # cap the time series so the JSON stays small
+# Cap the player crops fed to SigLIP+KMeans. Clustering once over a uniform
+# sample is enough to separate two kits, and SigLIP on CPU is the slow stage.
+MAX_TEAM_CROPS = 400
 
 ProgressCb = Callable[[float], None]
 
@@ -40,6 +43,25 @@ def _iter_frames(video_path: str, fps: float):
             yield idx / src_fps, frame
         idx += 1
     cap.release()
+
+
+def _crop_rgb(frame, bbox, size=(64, 128)):
+    """Crop a detection box from a BGR frame → a small contiguous RGB array.
+
+    Returns None for boxes too small to be useful. Downscaled so long videos
+    don't hold full-res crops in memory before clustering.
+    """
+    import cv2  # type: ignore
+    import numpy as np
+
+    h, w = frame.shape[:2]
+    x, y, bw, bh = bbox
+    x1, y1 = max(0, int(x)), max(0, int(y))
+    x2, y2 = min(w, int(x + bw)), min(h, int(y + bh))
+    if x2 - x1 < 4 or y2 - y1 < 4:
+        return None
+    crop = cv2.resize(frame[y1:y2, x1:x2], size)
+    return np.ascontiguousarray(crop[:, :, ::-1])  # BGR → RGB
 
 
 def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -> AnalysisResult:
@@ -71,6 +93,8 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     detection_counts: dict[str, int] = {}
     heatmap = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
     activity: list[list[float]] = []
+    team_crops: list = []               # RGB player crops for team clustering
+    team_cells: list[int] = []          # heatmap cell index, parallel to crops
 
     for t, frame in _iter_frames(video_path, fps):
         h, w = frame.shape[:2]
@@ -90,7 +114,19 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
             cy = (d.bbox[1] + d.bbox[3] / 2) / max(1, h)
             col = min(HEATMAP_COLS - 1, max(0, int(cx * HEATMAP_COLS)))
             row = min(HEATMAP_ROWS - 1, max(0, int(cy * HEATMAP_ROWS)))
-            heatmap[row * HEATMAP_COLS + col] += 1
+            cell = row * HEATMAP_COLS + col
+            heatmap[cell] += 1
+
+            # Collect a crop for later team clustering. Keep memory bounded on
+            # long videos: once we hold twice the target, decimate to a uniform
+            # half — still an unbiased sample of the whole match.
+            crop = _crop_rgb(frame, d.bbox)
+            if crop is not None:
+                team_crops.append(crop)
+                team_cells.append(cell)
+                if len(team_crops) > 2 * MAX_TEAM_CROPS:
+                    team_crops = team_crops[::2]
+                    team_cells = team_cells[::2]
 
         total_players += players_this_frame
         activity.append([round(t, 2), players_this_frame])
@@ -120,6 +156,51 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     result.summary.detection_counts = detection_counts
     result.summary.heatmap = heatmap
     result.summary.activity = activity
+
+    # --- Team classification (SigLIP embeddings → UMAP → KMeans over the run) ---
+    # Splits the collected crops into two kits, then derives per-team screen
+    # heatmaps, presence share, and real jersey colors. Resilient: any failure
+    # (missing optional dep, degenerate sample) leaves the split empty rather
+    # than failing the whole analysis.
+    if team_crops:
+        try:
+            import numpy as np
+
+            if len(team_crops) > MAX_TEAM_CROPS:
+                idx = np.linspace(0, len(team_crops) - 1, MAX_TEAM_CROPS).astype(int)
+                crops = [team_crops[i] for i in idx]
+                cells = [team_cells[i] for i in idx]
+            else:
+                crops, cells = team_crops, team_cells
+
+            labels = team_cls.cluster_two_teams(team_cls.embed_crops(crops))
+
+            heat_a = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
+            heat_b = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
+            crops_a: list = []
+            crops_b: list = []
+            for lbl, cell, crop in zip(labels, cells, crops):
+                if lbl == 0:
+                    heat_a[cell] += 1
+                    crops_a.append(crop)
+                else:
+                    heat_b[cell] += 1
+                    crops_b.append(crop)
+
+            na, nb = len(crops_a), len(crops_b)
+            total = na + nb
+            if total:
+                result.summary.possession_pct = {
+                    "A": round(100 * na / total, 1),
+                    "B": round(100 * nb / total, 1),
+                }
+            result.summary.heatmap_a = heat_a
+            result.summary.heatmap_b = heat_b
+            result.teams.A.color = team_cls.dominant_hex(crops_a)
+            result.teams.B.color = team_cls.dominant_hex(crops_b)
+            log.info("Team split over %d crops: A=%d, B=%d", total, na, nb)
+        except Exception:  # noqa: BLE001 — degrade honestly, keep the rest of the result
+            log.exception("Team classification failed; leaving team split empty")
 
     if on_progress:
         on_progress(1.0)

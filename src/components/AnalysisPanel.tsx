@@ -101,6 +101,27 @@ export function AnalysisPanel() {
               <p className="cv-caveat">Where play was concentrated on screen (not pitch-calibrated).</p>
             </>
           )}
+          {matchAnalysis.teamA && matchAnalysis.teamB && (
+            <>
+              <p className="footage-sub">Team split (kit clustering)</p>
+              <div className="team-split">
+                {[matchAnalysis.teamA, matchAnalysis.teamB].map((team, i) => (
+                  <div key={i} className="team-split-col">
+                    <div className="team-split-head">
+                      <span className="moment-tag-dot" style={{ background: team.color }} />
+                      <span className="team-split-label">{team.label}</span>
+                      <span className="team-split-pct">{team.presencePct}%</span>
+                    </div>
+                    <Heatmap grid={team.heatmap} cols={HEATMAP_COLS} rows={HEATMAP_ROWS} />
+                  </div>
+                ))}
+              </div>
+              <p className="cv-caveat">
+                Share of on-screen player detections per team (kit-based clustering) — on-screen
+                presence, not ball possession.
+              </p>
+            </>
+          )}
           {matchAnalysis.activity.length > 1 && (
             <>
               <p className="footage-sub">Players on screen over time</p>

@@ -73,6 +73,10 @@ export function VideoStage() {
               team: e.team ?? null,
             }))
           );
+          const teamsMeta = a.summary?.teams;
+          const heatA = inner.heatmap_a ?? [];
+          const heatB = inner.heatmap_b ?? [];
+          const hasTeamSplit = heatA.length > 0 || heatB.length > 0;
           setMatchAnalysis({
             framesAnalyzed: inner.frames_analyzed ?? 0,
             avgPlayers: inner.avg_players ?? 0,
@@ -80,6 +84,22 @@ export function VideoStage() {
             heatmap: inner.heatmap ?? [],
             activity: inner.activity ?? [],
             modelsReady: a.summary?.models_ready ?? false,
+            teamA: hasTeamSplit
+              ? {
+                  color: teamsMeta?.A.color ?? "#3b82f6",
+                  label: teamsMeta?.A.label ?? "Team A",
+                  presencePct: inner.possession_pct?.A ?? 0,
+                  heatmap: heatA,
+                }
+              : null,
+            teamB: hasTeamSplit
+              ? {
+                  color: teamsMeta?.B.color ?? "#ef4444",
+                  label: teamsMeta?.B.label ?? "Team B",
+                  presencePct: inner.possession_pct?.B ?? 0,
+                  heatmap: heatB,
+                }
+              : null,
           });
         } else {
           clearDetectedEvents();

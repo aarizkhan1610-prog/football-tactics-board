@@ -51,8 +51,14 @@ export interface AnalysisEvent {
   pitch_xy?: [number, number] | null;
 }
 
+export interface TeamInfo {
+  color: string;
+  label: string;
+}
+
 export interface AnalysisSummary {
   models_ready?: boolean;
+  teams?: { A: TeamInfo; B: TeamInfo };
   summary?: {
     events?: AnalysisEvent[];
     frames_analyzed?: number;
@@ -60,6 +66,9 @@ export interface AnalysisSummary {
     detection_counts?: Record<string, number>;
     heatmap?: number[];
     activity?: [number, number][];
+    possession_pct?: { A: number; B: number };
+    heatmap_a?: number[];
+    heatmap_b?: number[];
   };
 }
 

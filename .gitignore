@@ -18,6 +18,9 @@ server/storage/*
 server/data/*
 !server/data/.gitkeep
 
+# Claude Code — share the dev-server config, ignore local machine settings
+.claude/settings.local.json
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

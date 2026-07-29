@@ -113,6 +113,13 @@ export interface DetectedEvent {
 }
 
 /** Screen-space aggregates from a completed backend analysis of a stored match. */
+export interface TeamSplit {
+  color: string;
+  label: string;
+  presencePct: number;
+  heatmap: number[];
+}
+
 export interface MatchAnalysis {
   framesAnalyzed: number;
   avgPlayers: number;
@@ -120,4 +127,6 @@ export interface MatchAnalysis {
   heatmap: number[];
   activity: [number, number][];
   modelsReady: boolean;
+  teamA: TeamSplit | null;
+  teamB: TeamSplit | null;
 }

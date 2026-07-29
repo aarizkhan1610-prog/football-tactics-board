@@ -35,9 +35,15 @@ HEATMAP_ROWS = 5
 
 
 class Summary(BaseModel):
+    # Team A/B share of detected on-pitch players (screen-space presence, not
+    # ball possession — that needs the ball + calibration). Kept in the
+    # possession_pct field so the result contract stays stable; the frontend
+    # labels it honestly as on-screen presence.
     possession_pct: dict[str, float] = Field(default_factory=lambda: {"A": 0.0, "B": 0.0})
-    heatmap_a: list[list[float]] = Field(default_factory=list)
-    heatmap_b: list[list[float]] = Field(default_factory=list)
+    # Flat, row-major HEATMAP_ROWS*HEATMAP_COLS grids (same shape as `heatmap`)
+    # so the frontend Heatmap component renders them directly.
+    heatmap_a: list[float] = Field(default_factory=list)
+    heatmap_b: list[float] = Field(default_factory=list)
     events: list[Event] = Field(default_factory=list)
 
     # Phase-1 screen-space aggregates (no pitch calibration required).
