@@ -47,7 +47,6 @@ export async function detectFrame(
  */
 export function isPlausiblePersonBox(
   bbox: [number, number, number, number],
-  frameWidth: number,
   frameHeight: number
 ): boolean {
   const [, , w, h] = bbox;

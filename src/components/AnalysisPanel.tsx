@@ -36,8 +36,6 @@ export function AnalysisPanel() {
   const cvStatus = useBoardStore((s) => s.cvStatus);
   const cvErrorMessage = useBoardStore((s) => s.cvErrorMessage);
   const setCvEnabled = useBoardStore((s) => s.setCvEnabled);
-  const cvSuggestions = useBoardStore((s) => s.cvSuggestions);
-  const dismissCvSuggestion = useBoardStore((s) => s.dismissCvSuggestion);
   const detectedEvents = useBoardStore((s) => s.detectedEvents);
   const matchAnalysis = useBoardStore((s) => s.matchAnalysis);
 
@@ -52,11 +50,6 @@ export function AnalysisPanel() {
   const insightsTeamBColor = useBoardStore((s) => s.insightsTeamBColor);
   const insightsHeatmap = useBoardStore((s) => s.insightsHeatmap);
   const resetInsights = useBoardStore((s) => s.resetInsights);
-
-  const acceptSuggestion = (id: string, videoTime: number) => {
-    requestSeek(videoTime);
-    dismissCvSuggestion(id);
-  };
 
   const avgAX = insightsTeamACountSum > 0 ? insightsTeamAForwardSum / insightsTeamACountSum : null;
   const avgBX = insightsTeamBCountSum > 0 ? insightsTeamBForwardSum / insightsTeamBCountSum : null;
@@ -178,26 +171,6 @@ export function AnalysisPanel() {
               Reset session insights
             </button>
           </div>
-        </>
-      )}
-
-      {cvSuggestions.length > 0 && (
-        <>
-          <p className="analysis-hint">Suggested moments (from player clustering):</p>
-          <ul className="suggestions-list">
-            {cvSuggestions.map((s) => (
-              <li key={s.id} className="suggestion-row">
-                <span className="suggestion-time">{formatTime(s.videoTime)}</span>
-                <span className="suggestion-label">{s.label}</span>
-                <button className="btn" onClick={() => acceptSuggestion(s.id, s.videoTime)}>
-                  Review
-                </button>
-                <button className="moment-delete" title="Dismiss" onClick={() => dismissCvSuggestion(s.id)}>
-                  ✕
-                </button>
-              </li>
-            ))}
-          </ul>
         </>
       )}
 

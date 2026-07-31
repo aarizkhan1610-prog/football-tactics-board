@@ -4,6 +4,7 @@ import { VideoLoader } from "./VideoLoader";
 import { PlaybackControls } from "./PlaybackControls";
 import { DrawingLayer } from "./DrawingLayer";
 import { CvOverlay } from "./CvOverlay";
+import { InsightStrip } from "./InsightStrip";
 import { Toolbar } from "./Toolbar";
 import { EventTimeline } from "./EventTimeline";
 import { updateLibraryVideoDuration, getAnalysis } from "../api/videoLibrary";
@@ -209,6 +210,8 @@ export function VideoStage() {
           />
         )}
       </div>
+
+      <InsightStrip />
 
       <EventTimeline />
 

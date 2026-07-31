@@ -885,6 +885,97 @@
   border-radius: 6px;
 }
 
+/* Live insight strip — sits under the video, above the timeline (coach eyeline) */
+.insight-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  margin: 8px 0 6px;
+  padding: 6px 12px;
+  background: #0f1115;
+  border: 1px solid #1f3d39;
+  border-radius: 8px;
+}
+.insight-strip-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #8a90a0;
+}
+.insight-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #4b5160;
+}
+.insight-dot.live {
+  background: #22d3ee;
+  box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.6);
+  animation: insight-pulse 1.8s ease-out infinite;
+}
+@keyframes insight-pulse {
+  to {
+    box-shadow: 0 0 0 6px rgba(34, 211, 238, 0);
+  }
+}
+.insight-idle {
+  font-size: 12px;
+  color: #6b7080;
+  font-style: italic;
+}
+.insight-cards {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  flex: 1 1 auto;
+}
+.insight-card {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 5px 8px 5px 6px;
+  background: #14181f;
+  border: 1px solid #26424b;
+  border-radius: 6px;
+  white-space: nowrap;
+}
+.insight-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: #22d3ee;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+.insight-time:hover {
+  text-decoration: underline;
+}
+.insight-text {
+  font-size: 12px;
+  color: #d6d9e0;
+}
+.insight-dismiss {
+  font-size: 11px;
+  line-height: 1;
+  color: #6b7080;
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.insight-dismiss:hover {
+  color: #c7ccd6;
+}
+
 /* Team split (kit clustering) */
 .team-split {
   display: grid;

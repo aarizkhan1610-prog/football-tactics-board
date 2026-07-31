@@ -17,6 +17,11 @@ const BOOKMARKS_KEY = "ftb.bookmarks";
 const LIVE_TEAMS_KEY = "ftb.liveTeams";
 const KEY_MOMENTS_KEY = "ftb.keyMoments";
 
+// Backstop against repeats: drop an identical suggestion label if one was
+// already logged within this many seconds of video time. The signal layer is
+// edge-triggered too, so this only catches genuine near-duplicates.
+const SUGGESTION_DEDUP_WINDOW_S = 8;
+
 function loadJSON<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -69,7 +74,7 @@ interface BoardState {
   setCvEnabled: (enabled: boolean) => void;
   setCvStatus: (status: "idle" | "loading" | "ready" | "error", message?: string) => void;
   cvSuggestions: CvSuggestion[];
-  addCvSuggestion: (videoTime: number, label: string) => void;
+  addCvSuggestion: (videoTime: number, label: string, severity?: number) => void;
   dismissCvSuggestion: (id: string) => void;
 
   detectedEvents: DetectedEvent[];
@@ -204,9 +209,15 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   },
   setCvStatus: (cvStatus, message) => set({ cvStatus, cvErrorMessage: message ?? null }),
   cvSuggestions: [],
-  addCvSuggestion: (videoTime, label) => {
-    const suggestion: CvSuggestion = { id: crypto.randomUUID(), videoTime, label };
-    set((s) => ({ cvSuggestions: [...s.cvSuggestions, suggestion].slice(-15) }));
+  addCvSuggestion: (videoTime, label, severity = 1) => {
+    set((s) => {
+      const isDuplicate = s.cvSuggestions.some(
+        (sg) => sg.label === label && Math.abs(sg.videoTime - videoTime) < SUGGESTION_DEDUP_WINDOW_S
+      );
+      if (isDuplicate) return s;
+      const suggestion: CvSuggestion = { id: crypto.randomUUID(), videoTime, label, severity };
+      return { cvSuggestions: [...s.cvSuggestions, suggestion].slice(-15) };
+    });
   },
   dismissCvSuggestion: (id) => set((s) => ({ cvSuggestions: s.cvSuggestions.filter((sg) => sg.id !== id) })),
 

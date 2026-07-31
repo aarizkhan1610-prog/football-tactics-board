@@ -102,6 +102,8 @@ export interface CvSuggestion {
   id: string;
   videoTime: number;
   label: string;
+  /** Relative importance for ranking/capping in the UI (higher = more notable). */
+  severity: number;
 }
 
 /** An event auto-detected by the backend CV pipeline for a stored match. */

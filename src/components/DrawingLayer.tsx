@@ -16,7 +16,10 @@ function genId() {
 }
 
 function bakeOffset(shape: Shape, dx: number, dy: number): Shape {
-  if (shape.type === "pen" || shape.type === "line" || shape.type === "arrow") {
+  // Narrow on `points` rather than `type`: LineShape's discriminant is itself a
+  // union ("line" | "arrow"), which TS can't fully narrow out of the union via
+  // equality checks, leaving x/y access on the else branch unsound.
+  if ("points" in shape) {
     return { ...shape, points: shape.points.map((v, i) => (i % 2 === 0 ? v + dx : v + dy)) };
   }
   return { ...shape, x: shape.x + dx, y: shape.y + dy };
