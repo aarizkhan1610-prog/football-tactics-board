@@ -105,3 +105,22 @@ export function updateJob(id, fields) {
     .join(", ");
   db.prepare(`UPDATE analysis_jobs SET ${sets} WHERE id = @id`).run({ id, ...fields });
 }
+
+// Startup reconciliation: any job left "queued" or "running" is orphaned — the
+// in-process poll loop that was driving it died with the previous server. Mark
+// them failed so the frontend stops waiting forever and, crucially, so a new
+// analysis can be started (a stuck job otherwise blocks re-analysis of that
+// video). Returns the number of jobs cleared.
+export function failStaleJobs() {
+  const info = db
+    .prepare(
+      `UPDATE analysis_jobs
+         SET status = 'error', error = @error, finished_at = @finished_at
+       WHERE status IN ('queued', 'running')`
+    )
+    .run({
+      error: "Interrupted by a server restart — please re-run the analysis.",
+      finished_at: new Date().toISOString(),
+    });
+  return info.changes;
+}

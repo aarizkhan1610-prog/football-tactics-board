@@ -17,6 +17,7 @@ import {
   insertJob,
   getLatestJobForVideo,
   updateJob,
+  failStaleJobs,
 } from "./db.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -152,6 +153,9 @@ async function processAnalysis(jobId, videoPath) {
     while (Date.now() - started < CV_POLL_TIMEOUT_MS) {
       await new Promise((r) => setTimeout(r, CV_POLL_INTERVAL_MS));
       const statusRes = await fetch(`${CV_SERVICE_URL}/jobs/${cvJobId}`);
+      if (statusRes.status === 404) {
+        throw new Error("CV service lost the job (it likely restarted) — please re-run the analysis.");
+      }
       if (!statusRes.ok) throw new Error(`CV status check failed (${statusRes.status})`);
       const status = await statusRes.json();
       updateJob(jobId, { progress: status.progress ?? 0 });
@@ -222,6 +226,12 @@ app.use((err, _req, res, _next) => {
   }
   res.status(500).json({ error: "Unexpected server error" });
 });
+
+// Clear any jobs orphaned by a previous shutdown before accepting requests.
+const cleared = failStaleJobs();
+if (cleared > 0) {
+  console.log(`Reconciled ${cleared} stale analysis job(s) left over from a previous run.`);
+}
 
 app.listen(PORT, () => {
   console.log(`Football tactics board API listening on http://localhost:${PORT}`);
