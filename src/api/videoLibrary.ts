@@ -69,6 +69,9 @@ export interface AnalysisSummary {
     possession_pct?: { A: number; B: number };
     heatmap_a?: number[];
     heatmap_b?: number[];
+    pitch_calibrated?: boolean;
+    calibrated_frac?: number;
+    pitch_heatmap?: number[];
   };
 }
 

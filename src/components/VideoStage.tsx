@@ -78,6 +78,7 @@ export function VideoStage() {
           const heatA = inner.heatmap_a ?? [];
           const heatB = inner.heatmap_b ?? [];
           const hasTeamSplit = heatA.length > 0 || heatB.length > 0;
+          const pitchHeatmap = inner.pitch_calibrated ? inner.pitch_heatmap ?? null : null;
           setMatchAnalysis({
             framesAnalyzed: inner.frames_analyzed ?? 0,
             avgPlayers: inner.avg_players ?? 0,
@@ -101,6 +102,8 @@ export function VideoStage() {
                   heatmap: heatB,
                 }
               : null,
+            pitchHeatmap,
+            calibratedFrac: inner.calibrated_frac ?? 0,
           });
         } else {
           clearDetectedEvents();

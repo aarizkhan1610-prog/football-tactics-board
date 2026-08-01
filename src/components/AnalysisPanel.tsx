@@ -94,6 +94,16 @@ export function AnalysisPanel() {
               <p className="cv-caveat">Where play was concentrated on screen (not pitch-calibrated).</p>
             </>
           )}
+          {matchAnalysis.pitchHeatmap && (
+            <>
+              <p className="footage-sub">Pitch position (calibrated)</p>
+              <Heatmap grid={matchAnalysis.pitchHeatmap} cols={HEATMAP_COLS} rows={HEATMAP_ROWS} pitch />
+              <p className="cv-caveat">
+                Player density in real pitch coordinates via field-line homography —
+                {" "}{Math.round(matchAnalysis.calibratedFrac * 100)}% of frames calibrated.
+              </p>
+            </>
+          )}
           {matchAnalysis.teamA && matchAnalysis.teamB && (
             <>
               <p className="footage-sub">Team split (kit clustering)</p>

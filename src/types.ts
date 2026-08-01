@@ -131,4 +131,8 @@ export interface MatchAnalysis {
   modelsReady: boolean;
   teamA: TeamSplit | null;
   teamB: TeamSplit | null;
+  /** Present only when pitch.pt produced a homography: real pitch-space density. */
+  pitchHeatmap: number[] | null;
+  /** Fraction of analyzed frames that were successfully calibrated (0..1). */
+  calibratedFrac: number;
 }
