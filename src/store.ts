@@ -1,26 +1,11 @@
 import { create } from "zustand";
-import type { Bookmark, CvSuggestion, DetectedEvent, KeyMoment, MatchAnalysis, MomentCategory, Shape, Team, Tool } from "./types";
+import type { Bookmark, DetectedEvent, InsightMarker, KeyMoment, MatchAnalysis, MomentCategory, Shape, Team, Tool } from "./types";
 import { TEAMS as SAMPLE_TEAMS } from "./data/sampleData";
 import { fetchLiveTeams } from "./api/buildTeamData";
-import { HEATMAP_CELLS } from "./cv/constants";
-
-interface AnalysisTick {
-  teamACount: number;
-  teamBCount: number;
-  teamACenterX: number;
-  teamBCenterX: number;
-  colorA: string | null;
-  colorB: string | null;
-}
 
 const BOOKMARKS_KEY = "ftb.bookmarks";
 const LIVE_TEAMS_KEY = "ftb.liveTeams";
 const KEY_MOMENTS_KEY = "ftb.keyMoments";
-
-// Backstop against repeats: drop an identical suggestion label if one was
-// already logged within this many seconds of video time. The signal layer is
-// edge-triggered too, so this only catches genuine near-duplicates.
-const SUGGESTION_DEDUP_WINDOW_S = 8;
 
 function loadJSON<T>(key: string, fallback: T): T {
   try {
@@ -68,15 +53,6 @@ interface BoardState {
   removeKeyMoment: (id: string) => void;
   clearKeyMoments: () => void;
 
-  cvEnabled: boolean;
-  cvStatus: "idle" | "loading" | "ready" | "error";
-  cvErrorMessage: string | null;
-  setCvEnabled: (enabled: boolean) => void;
-  setCvStatus: (status: "idle" | "loading" | "ready" | "error", message?: string) => void;
-  cvSuggestions: CvSuggestion[];
-  addCvSuggestion: (videoTime: number, label: string, severity?: number) => void;
-  dismissCvSuggestion: (id: string) => void;
-
   detectedEvents: DetectedEvent[];
   setDetectedEvents: (events: DetectedEvent[]) => void;
   clearDetectedEvents: () => void;
@@ -84,19 +60,11 @@ interface BoardState {
   matchAnalysis: MatchAnalysis | null;
   setMatchAnalysis: (analysis: MatchAnalysis | null) => void;
 
-  insightsTicks: number;
-  insightsTeamAForwardSum: number;
-  insightsTeamBForwardSum: number;
-  insightsTeamACountSum: number;
-  insightsTeamBCountSum: number;
-  insightsLiveTeamACount: number;
-  insightsLiveTeamBCount: number;
-  insightsTeamAColor: string | null;
-  insightsTeamBColor: string | null;
-  insightsHeatmap: number[];
-  recordAnalysisTick: (tick: AnalysisTick) => void;
-  accumulateHeatmap: (delta: number[]) => void;
-  resetInsights: () => void;
+  // Pre-computed insights from the offline analysis, replayed against the
+  // playhead by the insight strip. Set when a match's analysis loads.
+  insightMarkers: InsightMarker[];
+  setInsightMarkers: (markers: InsightMarker[]) => void;
+  dismissInsightMarker: (id: string) => void;
 
   drawingMode: boolean;
   setDrawingMode: (on: boolean) => void;
@@ -200,27 +168,6 @@ export const useBoardStore = create<BoardState>((set, get) => ({
     set({ keyMoments: [] });
   },
 
-  cvEnabled: false,
-  cvStatus: "idle",
-  cvErrorMessage: null,
-  setCvEnabled: (cvEnabled) => {
-    if (cvEnabled) get().resetInsights();
-    set({ cvEnabled, cvStatus: cvEnabled ? "loading" : "idle", cvErrorMessage: null });
-  },
-  setCvStatus: (cvStatus, message) => set({ cvStatus, cvErrorMessage: message ?? null }),
-  cvSuggestions: [],
-  addCvSuggestion: (videoTime, label, severity = 1) => {
-    set((s) => {
-      const isDuplicate = s.cvSuggestions.some(
-        (sg) => sg.label === label && Math.abs(sg.videoTime - videoTime) < SUGGESTION_DEDUP_WINDOW_S
-      );
-      if (isDuplicate) return s;
-      const suggestion: CvSuggestion = { id: crypto.randomUUID(), videoTime, label, severity };
-      return { cvSuggestions: [...s.cvSuggestions, suggestion].slice(-15) };
-    });
-  },
-  dismissCvSuggestion: (id) => set((s) => ({ cvSuggestions: s.cvSuggestions.filter((sg) => sg.id !== id) })),
-
   detectedEvents: [],
   setDetectedEvents: (detectedEvents) => set({ detectedEvents }),
   clearDetectedEvents: () => set({ detectedEvents: [] }),
@@ -228,47 +175,10 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   matchAnalysis: null,
   setMatchAnalysis: (matchAnalysis) => set({ matchAnalysis }),
 
-  insightsTicks: 0,
-  insightsTeamAForwardSum: 0,
-  insightsTeamBForwardSum: 0,
-  insightsTeamACountSum: 0,
-  insightsTeamBCountSum: 0,
-  insightsLiveTeamACount: 0,
-  insightsLiveTeamBCount: 0,
-  insightsTeamAColor: null,
-  insightsTeamBColor: null,
-  insightsHeatmap: new Array(HEATMAP_CELLS).fill(0),
-
-  recordAnalysisTick: (tick) =>
-    set((s) => ({
-      insightsTicks: s.insightsTicks + 1,
-      insightsTeamAForwardSum: s.insightsTeamAForwardSum + tick.teamACenterX * tick.teamACount,
-      insightsTeamBForwardSum: s.insightsTeamBForwardSum + tick.teamBCenterX * tick.teamBCount,
-      insightsTeamACountSum: s.insightsTeamACountSum + tick.teamACount,
-      insightsTeamBCountSum: s.insightsTeamBCountSum + tick.teamBCount,
-      insightsLiveTeamACount: tick.teamACount,
-      insightsLiveTeamBCount: tick.teamBCount,
-      insightsTeamAColor: tick.colorA ?? s.insightsTeamAColor,
-      insightsTeamBColor: tick.colorB ?? s.insightsTeamBColor,
-    })),
-
-  accumulateHeatmap: (delta) =>
-    set((s) => ({ insightsHeatmap: s.insightsHeatmap.map((v, i) => v + (delta[i] ?? 0)) })),
-
-  resetInsights: () =>
-    set({
-      insightsTicks: 0,
-      insightsTeamAForwardSum: 0,
-      insightsTeamBForwardSum: 0,
-      insightsTeamACountSum: 0,
-      insightsTeamBCountSum: 0,
-      insightsLiveTeamACount: 0,
-      insightsLiveTeamBCount: 0,
-      insightsTeamAColor: null,
-      insightsTeamBColor: null,
-      insightsHeatmap: new Array(HEATMAP_CELLS).fill(0),
-      cvSuggestions: [],
-    }),
+  insightMarkers: [],
+  setInsightMarkers: (insightMarkers) => set({ insightMarkers }),
+  dismissInsightMarker: (id) =>
+    set((s) => ({ insightMarkers: s.insightMarkers.filter((m) => m.id !== id) })),
 
   drawingMode: false,
   setDrawingMode: (on) => set({ drawingMode: on, selectedShapeId: on ? get().selectedShapeId : null }),

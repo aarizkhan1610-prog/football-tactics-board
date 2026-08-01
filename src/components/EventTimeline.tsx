@@ -4,17 +4,17 @@ import { CATEGORY_COLORS, formatTime } from "../categoryColors";
 
 /**
  * Full-width scrubbable timeline under the video. Shows the playhead plus a
- * marker for every tagged key-moment (colored by category) and every CV
- * suggestion. Clicking anywhere on the track seeks; clicking a marker seeks
- * to that event. This is the primary time-navigation surface — it ties the
- * tagged moments and CV suggestions to the actual video time axis.
+ * marker for every tagged key-moment (colored by category), every detected
+ * event, and every replayed insight. Clicking anywhere on the track seeks;
+ * clicking a marker seeks to that moment. This is the primary time-navigation
+ * surface — it ties tagged moments and analysis output to the video time axis.
  */
 export function EventTimeline() {
   const trackRef = useRef<HTMLDivElement>(null);
   const videoTime = useBoardStore((s) => s.videoTime);
   const videoDuration = useBoardStore((s) => s.videoDuration);
   const keyMoments = useBoardStore((s) => s.keyMoments);
-  const cvSuggestions = useBoardStore((s) => s.cvSuggestions);
+  const insightMarkers = useBoardStore((s) => s.insightMarkers);
   const detectedEvents = useBoardStore((s) => s.detectedEvents);
   const requestSeek = useBoardStore((s) => s.requestSeek);
 
@@ -58,15 +58,15 @@ export function EventTimeline() {
           />
         ))}
 
-        {cvSuggestions.map((s) => (
+        {insightMarkers.map((m) => (
           <button
-            key={s.id}
+            key={m.id}
             className="timeline-marker timeline-marker-suggestion"
-            style={{ left: `${pct(s.videoTime)}%` }}
-            title={`${formatTime(s.videoTime)} · Suggested: ${s.label}`}
+            style={{ left: `${pct(m.videoTime)}%` }}
+            title={`${formatTime(m.videoTime)} · Insight: ${m.label}`}
             onClick={(e) => {
               e.stopPropagation();
-              requestSeek(s.videoTime);
+              requestSeek(m.videoTime);
             }}
           />
         ))}

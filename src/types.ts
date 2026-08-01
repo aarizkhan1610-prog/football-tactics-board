@@ -98,12 +98,19 @@ export interface KeyMoment {
   note: string;
 }
 
-export interface CvSuggestion {
+/**
+ * A pre-computed, timestamped insight replayed against the playhead. Derived
+ * once from a completed offline analysis (detected events + activity surges),
+ * so the live insight strip is driven by the strong pipeline — no in-browser
+ * inference.
+ */
+export interface InsightMarker {
   id: string;
   videoTime: number;
   label: string;
   /** Relative importance for ranking/capping in the UI (higher = more notable). */
   severity: number;
+  kind: "event" | "surge";
 }
 
 /** An event auto-detected by the backend CV pipeline for a stored match. */

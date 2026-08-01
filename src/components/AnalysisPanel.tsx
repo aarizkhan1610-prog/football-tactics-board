@@ -32,28 +32,8 @@ export function AnalysisPanel() {
   const clearKeyMoments = useBoardStore((s) => s.clearKeyMoments);
   const requestSeek = useBoardStore((s) => s.requestSeek);
 
-  const cvEnabled = useBoardStore((s) => s.cvEnabled);
-  const cvStatus = useBoardStore((s) => s.cvStatus);
-  const cvErrorMessage = useBoardStore((s) => s.cvErrorMessage);
-  const setCvEnabled = useBoardStore((s) => s.setCvEnabled);
   const detectedEvents = useBoardStore((s) => s.detectedEvents);
   const matchAnalysis = useBoardStore((s) => s.matchAnalysis);
-
-  const insightsTicks = useBoardStore((s) => s.insightsTicks);
-  const insightsTeamAForwardSum = useBoardStore((s) => s.insightsTeamAForwardSum);
-  const insightsTeamBForwardSum = useBoardStore((s) => s.insightsTeamBForwardSum);
-  const insightsTeamACountSum = useBoardStore((s) => s.insightsTeamACountSum);
-  const insightsTeamBCountSum = useBoardStore((s) => s.insightsTeamBCountSum);
-  const insightsLiveTeamACount = useBoardStore((s) => s.insightsLiveTeamACount);
-  const insightsLiveTeamBCount = useBoardStore((s) => s.insightsLiveTeamBCount);
-  const insightsTeamAColor = useBoardStore((s) => s.insightsTeamAColor);
-  const insightsTeamBColor = useBoardStore((s) => s.insightsTeamBColor);
-  const insightsHeatmap = useBoardStore((s) => s.insightsHeatmap);
-  const resetInsights = useBoardStore((s) => s.resetInsights);
-
-  const avgAX = insightsTeamACountSum > 0 ? insightsTeamAForwardSum / insightsTeamACountSum : null;
-  const avgBX = insightsTeamBCountSum > 0 ? insightsTeamBForwardSum / insightsTeamBCountSum : null;
-  const secondsAnalyzed = Math.round((insightsTicks * 700) / 1000);
 
   const sorted = [...keyMoments].sort((a, b) => a.videoTime - b.videoTime);
 
@@ -132,56 +112,6 @@ export function AnalysisPanel() {
             </>
           )}
         </div>
-      )}
-
-      <div className="cv-toggle-row">
-        <label className="stroke-label">
-          <input type="checkbox" checked={cvEnabled} onChange={(e) => setCvEnabled(e.target.checked)} />
-          Player detection & tracking
-        </label>
-        <span className="cv-status">
-          {cvEnabled &&
-            (cvStatus === "loading" ? "loading model…" : cvStatus === "error" ? "error" : cvStatus === "ready" ? "running" : "")}
-        </span>
-      </div>
-
-      {cvEnabled && cvStatus === "error" && cvErrorMessage && <p className="data-source-error">{cvErrorMessage}</p>}
-
-      {cvEnabled && cvStatus === "ready" && (
-        <div className="live-tracking-box">
-          <div className="live-cluster">
-            <span className="moment-tag-dot" style={{ background: insightsTeamAColor ?? "#666" }} />
-            Cluster A: {insightsLiveTeamACount}
-          </div>
-          <div className="live-cluster">
-            <span className="moment-tag-dot" style={{ background: insightsTeamBColor ?? "#666" }} />
-            Cluster B: {insightsLiveTeamBCount}
-          </div>
-        </div>
-      )}
-
-      {insightsTicks > 0 && (
-        <>
-          <h3 className="panel-subtitle">Session insights</h3>
-          <div className="takeaways-box">
-            {avgAX !== null && avgBX !== null && (
-              <p className="takeaway-headline">
-                {avgAX >= avgBX
-                  ? `Cluster A occupied the right side of frame more often (${(avgAX * 100).toFixed(0)}% vs ${(avgBX * 100).toFixed(0)}%).`
-                  : `Cluster B occupied the right side of frame more often (${(avgBX * 100).toFixed(0)}% vs ${(avgAX * 100).toFixed(0)}%).`}
-              </p>
-            )}
-            <p className="cv-caveat">
-              Based on on-screen position over {secondsAnalyzed}s analyzed — not calibrated pitch coordinates. Camera
-              angle, zoom, and panning aren't accounted for.
-            </p>
-            <Heatmap grid={insightsHeatmap} cols={HEATMAP_COLS} rows={HEATMAP_ROWS} />
-            <p className="cv-caveat">Detected-player screen density accumulated across the session.</p>
-            <button className="btn btn-link" onClick={resetInsights}>
-              Reset session insights
-            </button>
-          </div>
-        </>
       )}
 
       {detectedEvents.length > 0 && (

@@ -3,11 +3,12 @@ import { useBoardStore } from "../store";
 import { VideoLoader } from "./VideoLoader";
 import { PlaybackControls } from "./PlaybackControls";
 import { DrawingLayer } from "./DrawingLayer";
-import { CvOverlay } from "./CvOverlay";
 import { InsightStrip } from "./InsightStrip";
 import { Toolbar } from "./Toolbar";
 import { EventTimeline } from "./EventTimeline";
 import { updateLibraryVideoDuration, getAnalysis } from "../api/videoLibrary";
+import { deriveInsightMarkers } from "../insights";
+import type { DetectedEvent, MatchAnalysis } from "../types";
 
 export function VideoStage() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -29,6 +30,7 @@ export function VideoStage() {
   const setDetectedEvents = useBoardStore((s) => s.setDetectedEvents);
   const clearDetectedEvents = useBoardStore((s) => s.clearDetectedEvents);
   const setMatchAnalysis = useBoardStore((s) => s.setMatchAnalysis);
+  const setInsightMarkers = useBoardStore((s) => s.setInsightMarkers);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -52,12 +54,17 @@ export function VideoStage() {
     clearSeekRequest();
   }, [seekTarget, clearSeekRequest]);
 
-  // When a stored match is opened, load any completed CV analysis so its
-  // auto-detected events appear on the timeline.
+  // When a stored match is opened, load its completed offline analysis: detected
+  // events + aggregates for the panel, and derived insight markers replayed by
+  // the insight strip. Replaces the old in-browser (coco-ssd) live analysis.
   useEffect(() => {
-    if (!libraryId) {
+    const clear = () => {
       clearDetectedEvents();
       setMatchAnalysis(null);
+      setInsightMarkers([]);
+    };
+    if (!libraryId) {
+      clear();
       return;
     }
     let cancelled = false;
@@ -65,61 +72,58 @@ export function VideoStage() {
       .then((a) => {
         if (cancelled) return;
         const inner = a.status === "done" ? a.summary?.summary : undefined;
-        if (inner) {
-          setDetectedEvents(
-            (inner.events ?? []).map((e, i) => ({
-              id: `det-${i}`,
-              videoTime: e.t,
-              type: e.type,
-              team: e.team ?? null,
-            }))
-          );
-          const teamsMeta = a.summary?.teams;
-          const heatA = inner.heatmap_a ?? [];
-          const heatB = inner.heatmap_b ?? [];
-          const hasTeamSplit = heatA.length > 0 || heatB.length > 0;
-          const pitchHeatmap = inner.pitch_calibrated ? inner.pitch_heatmap ?? null : null;
-          setMatchAnalysis({
-            framesAnalyzed: inner.frames_analyzed ?? 0,
-            avgPlayers: inner.avg_players ?? 0,
-            detectionCounts: inner.detection_counts ?? {},
-            heatmap: inner.heatmap ?? [],
-            activity: inner.activity ?? [],
-            modelsReady: a.summary?.models_ready ?? false,
-            teamA: hasTeamSplit
-              ? {
-                  color: teamsMeta?.A.color ?? "#3b82f6",
-                  label: teamsMeta?.A.label ?? "Team A",
-                  presencePct: inner.possession_pct?.A ?? 0,
-                  heatmap: heatA,
-                }
-              : null,
-            teamB: hasTeamSplit
-              ? {
-                  color: teamsMeta?.B.color ?? "#ef4444",
-                  label: teamsMeta?.B.label ?? "Team B",
-                  presencePct: inner.possession_pct?.B ?? 0,
-                  heatmap: heatB,
-                }
-              : null,
-            pitchHeatmap,
-            calibratedFrac: inner.calibrated_frac ?? 0,
-          });
-        } else {
-          clearDetectedEvents();
-          setMatchAnalysis(null);
+        if (!inner) {
+          clear();
+          return;
         }
+        const events: DetectedEvent[] = (inner.events ?? []).map((e, i) => ({
+          id: `det-${i}`,
+          videoTime: e.t,
+          type: e.type,
+          team: e.team ?? null,
+        }));
+        const teamsMeta = a.summary?.teams;
+        const heatA = inner.heatmap_a ?? [];
+        const heatB = inner.heatmap_b ?? [];
+        const hasTeamSplit = heatA.length > 0 || heatB.length > 0;
+        const pitchHeatmap = inner.pitch_calibrated ? inner.pitch_heatmap ?? null : null;
+        const ma: MatchAnalysis = {
+          framesAnalyzed: inner.frames_analyzed ?? 0,
+          avgPlayers: inner.avg_players ?? 0,
+          detectionCounts: inner.detection_counts ?? {},
+          heatmap: inner.heatmap ?? [],
+          activity: inner.activity ?? [],
+          modelsReady: a.summary?.models_ready ?? false,
+          teamA: hasTeamSplit
+            ? {
+                color: teamsMeta?.A.color ?? "#3b82f6",
+                label: teamsMeta?.A.label ?? "Team A",
+                presencePct: inner.possession_pct?.A ?? 0,
+                heatmap: heatA,
+              }
+            : null,
+          teamB: hasTeamSplit
+            ? {
+                color: teamsMeta?.B.color ?? "#ef4444",
+                label: teamsMeta?.B.label ?? "Team B",
+                presencePct: inner.possession_pct?.B ?? 0,
+                heatmap: heatB,
+              }
+            : null,
+          pitchHeatmap,
+          calibratedFrac: inner.calibrated_frac ?? 0,
+        };
+        setDetectedEvents(events);
+        setMatchAnalysis(ma);
+        setInsightMarkers(deriveInsightMarkers(ma, events));
       })
       .catch(() => {
-        if (!cancelled) {
-          clearDetectedEvents();
-          setMatchAnalysis(null);
-        }
+        if (!cancelled) clear();
       });
     return () => {
       cancelled = true;
     };
-  }, [libraryId, setDetectedEvents, clearDetectedEvents, setMatchAnalysis]);
+  }, [libraryId, setDetectedEvents, clearDetectedEvents, setMatchAnalysis, setInsightMarkers]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = speed;
@@ -165,9 +169,6 @@ export function VideoStage() {
           />
         ) : (
           <div className="pitch-placeholder" />
-        )}
-        {videoSrc && size.width > 0 && (
-          <CvOverlay videoRef={videoRef} width={size.width} height={size.height} />
         )}
         {size.width > 0 && (
           <DrawingLayer width={size.width} height={size.height} interactive={drawingMode} />
