@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import settings
-from . import detection, tracking, pitch, teams as team_cls, events as event_rules
+from . import detection, tracking, pitch, teams as team_cls
 from .schema import AnalysisResult, empty_result, HEATMAP_COLS, HEATMAP_ROWS
 
 log = logging.getLogger("cv.runner")
@@ -23,6 +23,10 @@ MAX_ACTIVITY_POINTS = 400  # cap the time series so the JSON stays small
 # Cap the player crops fed to SigLIP+KMeans. Clustering once over a uniform
 # sample is enough to separate two kits, and SigLIP on CPU is the slow stage.
 MAX_TEAM_CROPS = 400
+# Re-estimate the pitch homography every N sampled frames and reuse it between
+# recalcs — the camera moves slowly relative to sampling, and pose inference is
+# the expensive part. Set to 1 for per-frame calibration.
+PITCH_RECALC_EVERY = 3
 
 ProgressCb = Callable[[float], None]
 
@@ -95,16 +99,20 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     activity: list[list[float]] = []
     team_crops: list = []               # RGB player crops for team clustering
     team_cells: list[int] = []          # heatmap cell index, parallel to crops
+    pitch_heatmap = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
+    calibrated_frames = 0
+    last_H = None                       # most recent good homography, reused between recalcs
 
     for t, frame in _iter_frames(video_path, fps):
         h, w = frame.shape[:2]
         dets = detection.detect(frame)
-        # Tracking is kept for future event work (stable IDs) but the Phase-1
+        # Keep the tracker warm (stable IDs) for future event work; the Phase-1
         # aggregates come straight from the raw detections, which carry reliable
         # per-box classes — the tracker collapses class identity.
-        tracks = tracking.update(dets)
+        tracking.update(dets)
 
         players_this_frame = 0
+        feet_px: list[tuple[float, float]] = []  # on-pitch players' feet, this frame
         for d in dets:
             detection_counts[d.cls] = detection_counts.get(d.cls, 0) + 1
             if d.cls not in ON_PITCH_CLASSES:
@@ -116,6 +124,9 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
             row = min(HEATMAP_ROWS - 1, max(0, int(cy * HEATMAP_ROWS)))
             cell = row * HEATMAP_COLS + col
             heatmap[cell] += 1
+            # Feet (bottom-centre of the box) touch the pitch — the right point
+            # to project through the homography.
+            feet_px.append((d.bbox[0] + d.bbox[2] / 2, d.bbox[1] + d.bbox[3]))
 
             # Collect a crop for later team clustering. Keep memory bounded on
             # long videos: once we hold twice the target, decimate to a uniform
@@ -131,16 +142,22 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
         total_players += players_this_frame
         activity.append([round(t, 2), players_this_frame])
 
-        # Tactical events need calibrated pitch coordinates — only run when a
-        # pitch model produced a homography for this frame.
-        H = pitch.estimate_homography(frame)
-        if H is not None:
-            team_positions: dict[str, list[tuple[float, float]]] = {"A": []}
-            for tr in tracks:
-                cx = tr.bbox[0] + tr.bbox[2] / 2
-                cy = tr.bbox[1] + tr.bbox[3] / 2
-                team_positions["A"].append(pitch.project(H, cx, cy))
-            result.summary.events.extend(event_rules.detect_high_press(t, team_positions))
+        # Pitch calibration: (re)estimate a homography periodically and reuse the
+        # most recent good one between recalcs. Project players' feet into real
+        # pitch space to build a geometrically meaningful heatmap. Without
+        # pitch.pt, estimate_homography returns None and this degrades to a no-op.
+        if frame_count % PITCH_RECALC_EVERY == 0 or last_H is None:
+            fresh_H = pitch.estimate_homography(frame)
+            if fresh_H is not None:
+                last_H = fresh_H
+        if last_H is not None:
+            calibrated_frames += 1
+            for fx, fy in feet_px:
+                px, py = pitch.project(last_H, fx, fy)
+                if 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0:
+                    pcol = min(HEATMAP_COLS - 1, int(px * HEATMAP_COLS))
+                    prow = min(HEATMAP_ROWS - 1, int(py * HEATMAP_ROWS))
+                    pitch_heatmap[prow * HEATMAP_COLS + pcol] += 1
 
         frame_count += 1
         if on_progress and frame_count % 25 == 0:
@@ -156,6 +173,9 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     result.summary.detection_counts = detection_counts
     result.summary.heatmap = heatmap
     result.summary.activity = activity
+    result.summary.pitch_calibrated = calibrated_frames > 0
+    result.summary.calibrated_frac = round(calibrated_frames / frame_count, 3) if frame_count else 0.0
+    result.summary.pitch_heatmap = pitch_heatmap
 
     # --- Team classification (SigLIP embeddings → UMAP → KMeans over the run) ---
     # Splits the collected crops into two kits, then derives per-team screen
@@ -205,7 +225,9 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     if on_progress:
         on_progress(1.0)
     log.info(
-        "Analyzed %d frames for %s — avg %.1f players/frame, counts=%s",
+        "Analyzed %d frames for %s — avg %.1f players/frame, counts=%s, "
+        "pitch_calibrated=%s (%.0f%% of frames)",
         frame_count, video_id, result.summary.avg_players, detection_counts,
+        result.summary.pitch_calibrated, 100 * result.summary.calibrated_frac,
     )
     return result

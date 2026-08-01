@@ -53,6 +53,13 @@ class Summary(BaseModel):
     heatmap: list[float] = Field(default_factory=list)  # flat, HEATMAP_ROWS*HEATMAP_COLS
     activity: list[list[float]] = Field(default_factory=list)  # [[t_seconds, player_count], …]
 
+    # Phase-2 pitch-calibrated aggregates (present only when pitch.pt yielded a
+    # homography). pitch_heatmap is in real pitch space (length x width), so it
+    # is geometrically meaningful unlike the screen-space `heatmap`.
+    pitch_calibrated: bool = False
+    calibrated_frac: float = 0.0  # fraction of analyzed frames with a valid homography
+    pitch_heatmap: list[float] = Field(default_factory=list)  # flat, HEATMAP_ROWS*HEATMAP_COLS
+
 
 class AnalysisResult(BaseModel):
     video_id: str
