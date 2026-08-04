@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import settings
-from . import detection, tracking, pitch, teams as team_cls
+from . import detection, tracking, pitch, teams as team_cls, events as event_rules
 from .schema import AnalysisResult, empty_result, HEATMAP_COLS, HEATMAP_ROWS
 
 log = logging.getLogger("cv.runner")
@@ -102,6 +102,7 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     pitch_heatmap = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
     calibrated_frames = 0
     last_H = None                       # most recent good homography, reused between recalcs
+    pitch_summary: list[tuple[float, float, int]] = []  # (t, mean_pitch_x, n) per calibrated frame
 
     for t, frame in _iter_frames(video_path, fps):
         h, w = frame.shape[:2]
@@ -152,12 +153,18 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
                 last_H = fresh_H
         if last_H is not None:
             calibrated_frames += 1
+            sum_px = 0.0
+            n_on_pitch = 0
             for fx, fy in feet_px:
                 px, py = pitch.project(last_H, fx, fy)
                 if 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0:
                     pcol = min(HEATMAP_COLS - 1, int(px * HEATMAP_COLS))
                     prow = min(HEATMAP_ROWS - 1, int(py * HEATMAP_ROWS))
                     pitch_heatmap[prow * HEATMAP_COLS + pcol] += 1
+                    sum_px += px
+                    n_on_pitch += 1
+            if n_on_pitch > 0:
+                pitch_summary.append((t, sum_px / n_on_pitch, n_on_pitch))
 
         frame_count += 1
         if on_progress and frame_count % 25 == 0:
@@ -176,6 +183,8 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     result.summary.pitch_calibrated = calibrated_frames > 0
     result.summary.calibrated_frac = round(calibrated_frames / frame_count, 3) if frame_count else 0.0
     result.summary.pitch_heatmap = pitch_heatmap
+    # Pitch-calibrated, team-agnostic events over where play sat on the pitch.
+    result.summary.events = event_rules.detect_events(pitch_summary)
 
     # --- Team classification (SigLIP embeddings → UMAP → KMeans over the run) ---
     # Splits the collected crops into two kits, then derives per-team screen
@@ -226,8 +235,9 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
         on_progress(1.0)
     log.info(
         "Analyzed %d frames for %s — avg %.1f players/frame, counts=%s, "
-        "pitch_calibrated=%s (%.0f%% of frames)",
+        "pitch_calibrated=%s (%.0f%% of frames), events=%d",
         frame_count, video_id, result.summary.avg_players, detection_counts,
         result.summary.pitch_calibrated, 100 * result.summary.calibrated_frac,
+        len(result.summary.events),
     )
     return result

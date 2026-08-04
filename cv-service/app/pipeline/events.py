@@ -1,29 +1,69 @@
-"""Stage 8 — event detection via heuristics over tracks + positions.
+"""Stage 8 — event detection from pitch-calibrated play location.
 
-Rules-based (no training). These operate on the per-frame track stream and,
-once pitch calibration exists, on pitch coordinates. Kept deliberately simple
-and explainable — a coach can trust "high press = many defenders in the
-attacking third" more than an opaque score.
+Team-agnostic, orientation-free heuristics over where the visible play sits on
+the pitch. The mean pitch-x of the on-pitch players tracks the camera/ball
+location (broadcast footage follows play), so it is a robust proxy for where on
+the pitch the action is — without needing per-frame team labels or reliable ball
+tracking. Kept deliberately simple and explainable.
+
+Team-specific events (pressing per team, defensive-line height, block
+compactness) are a later step that needs a per-frame team classifier.
 """
 from __future__ import annotations
 
 from .schema import Event
 
-# Tunables — a real implementation would expose these as config.
-PRESS_THIRD = 2 / 3          # attacking third boundary in normalized pitch x
-PRESS_MIN_DEFENDERS = 4      # players of the pressing team in the third
+# --- Tunables ---
+FINAL_THIRD = 0.25            # normalized pitch-x boundary of each final third
+PHASE_MIN_DURATION_S = 1.5    # play must sit in a third this long to count
+PHASE_MIN_GAP_S = 8.0         # min seconds between phase events on the same side
+TRANSITION_SHIFT = 0.33       # change in mean pitch-x ...
+TRANSITION_WINDOW_S = 3.0     # ... within this rolling window = a transition
+TRANSITION_MIN_GAP_S = 6.0
+MIN_PLAYERS = 3               # skip frames with too few detections to be reliable
 
 
-def detect_high_press(frame_time: float, team_positions: dict[str, list[tuple[float, float]]]) -> list[Event]:
-    """Flag a high press when a team has many players deep in the opponent third."""
+def detect_events(frames: list[tuple[float, float, int]]) -> list[Event]:
+    """frames: time-ordered (t_seconds, mean_pitch_x, n_players) for calibrated
+    frames only. Returns explainable, deduplicated events."""
+    pts = [(t, x) for (t, x, n) in frames if n >= MIN_PLAYERS]
     events: list[Event] = []
-    for team, positions in team_positions.items():
-        deep = [p for p in positions if p[0] >= PRESS_THIRD]
-        if len(deep) >= PRESS_MIN_DEFENDERS:
-            events.append(Event(t=frame_time, type="high_press", team=team))  # type: ignore[arg-type]
+    if len(pts) < 2:
+        return events
+
+    # --- Final-third phases: sustained spells of play in an end third. One
+    # event per spell (edge-triggered on entering, emitted when it ends). ---
+    for side, in_third, xy in (
+        ("left", lambda x: x <= FINAL_THIRD, (FINAL_THIRD / 2, 0.5)),
+        ("right", lambda x: x >= 1 - FINAL_THIRD, (1 - FINAL_THIRD / 2, 0.5)),
+    ):
+        start: float | None = None
+        last_emit = -1e9
+        for t, x in pts:
+            if in_third(x):
+                if start is None:
+                    start = t
+            elif start is not None:
+                if t - start >= PHASE_MIN_DURATION_S and start - last_emit >= PHASE_MIN_GAP_S:
+                    events.append(Event(t=start, type=f"Final-third play ({side})", pitch_xy=xy))
+                    last_emit = start
+                start = None
+        if start is not None and pts[-1][0] - start >= PHASE_MIN_DURATION_S and start - last_emit >= PHASE_MIN_GAP_S:
+            events.append(Event(t=start, type=f"Final-third play ({side})", pitch_xy=xy))
+
+    # --- End-to-end transitions: a large swing in play location over a short
+    # window (a counter-attack or switch of play). ---
+    last_t = -1e9
+    window_start = 0
+    for i in range(len(pts)):
+        t, x = pts[i]
+        while pts[window_start][0] < t - TRANSITION_WINDOW_S:
+            window_start += 1
+        _, x0 = pts[window_start]
+        if abs(x - x0) >= TRANSITION_SHIFT and t - last_t >= TRANSITION_MIN_GAP_S:
+            direction = "left->right" if x > x0 else "right->left"
+            events.append(Event(t=round(t, 2), type=f"Transition ({direction})", pitch_xy=(x, 0.5)))
+            last_t = t
+
+    events.sort(key=lambda e: e.t)
     return events
-
-
-# Additional detectors (turnovers from possession flips, shots from ball
-# trajectory toward goal, set pieces from stoppage patterns) plug in here and
-# append to the same event list. Left as clearly-marked extension points.

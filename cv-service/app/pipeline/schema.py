@@ -4,8 +4,6 @@ from __future__ import annotations
 from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
-EventType = Literal["turnover", "shot", "high_press", "set_piece", "chance"]
-
 
 class TeamInfo(BaseModel):
     color: str
@@ -19,7 +17,10 @@ class Teams(BaseModel):
 
 class Event(BaseModel):
     t: float = Field(..., description="Video time in seconds")
-    type: EventType
+    # Human-readable event label, e.g. "Final-third play (left)" or
+    # "Transition (left->right)". Free text so detectors can be descriptive; the
+    # frontend renders it directly and colours it as an auto-detected event.
+    type: str
     team: Optional[Literal["A", "B"]] = None
     pitch_xy: Optional[tuple[float, float]] = Field(
         default=None, description="Normalized pitch coords 0..1 (present once calibrated)"
