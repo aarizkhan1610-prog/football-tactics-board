@@ -2,6 +2,7 @@ import { useBoardStore } from "../store";
 import { MOMENT_CATEGORIES } from "../types";
 import { CATEGORY_COLORS, formatTime } from "../categoryColors";
 import { Heatmap } from "./Heatmap";
+import { Radar } from "./Radar";
 import { HEATMAP_COLS, HEATMAP_ROWS } from "../cv/constants";
 
 function Sparkline({ data }: { data: [number, number][] }) {
@@ -51,6 +52,7 @@ export function AnalysisPanel() {
       {matchAnalysis && (
         <div className="footage-box">
           <h3 className="panel-subtitle" style={{ marginTop: 0 }}>From footage (CV model)</h3>
+          <Radar />
           <div className="footage-stats">
             <div className="footage-stat">
               <span className="footage-stat-value">{matchAnalysis.avgPlayers}</span>

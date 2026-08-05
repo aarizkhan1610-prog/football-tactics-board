@@ -129,6 +129,26 @@ export interface TeamSplit {
   heatmap: number[];
 }
 
+/** One tracked player at one frame, in normalized pitch coords (0..1). */
+export interface TrackPlayer {
+  id: number;
+  team: "A" | "B";
+  x: number;
+  y: number;
+}
+
+export interface TrackFrame {
+  t: number;
+  players: TrackPlayer[];
+}
+
+/** Per-frame tracks written by the CV service, for the animated radar. */
+export interface TracksDoc {
+  fps: number;
+  pitch: { length: number; width: number };
+  frames: TrackFrame[];
+}
+
 export interface MatchAnalysis {
   framesAnalyzed: number;
   avgPlayers: number;

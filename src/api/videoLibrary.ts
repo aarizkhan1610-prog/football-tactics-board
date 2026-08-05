@@ -1,3 +1,5 @@
+import type { TracksDoc } from "../types";
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:4000";
 
 export interface LibraryVideo {
@@ -58,6 +60,7 @@ export interface TeamInfo {
 
 export interface AnalysisSummary {
   models_ready?: boolean;
+  tracks_path?: string | null;
   teams?: { A: TeamInfo; B: TeamInfo };
   summary?: {
     events?: AnalysisEvent[];
@@ -94,6 +97,13 @@ export async function startAnalysis(id: string): Promise<AnalysisStatus> {
 export async function getAnalysis(id: string): Promise<AnalysisStatus> {
   const res = await fetch(`${API_BASE}/api/videos/${id}/analysis`);
   if (!res.ok) throw new Error("Could not fetch analysis");
+  return res.json();
+}
+
+export async function getTracks(id: string): Promise<TracksDoc | null> {
+  const res = await fetch(`${API_BASE}/api/videos/${id}/tracks`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Could not fetch tracks");
   return res.json();
 }
 

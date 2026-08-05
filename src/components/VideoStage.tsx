@@ -6,7 +6,7 @@ import { DrawingLayer } from "./DrawingLayer";
 import { InsightStrip } from "./InsightStrip";
 import { Toolbar } from "./Toolbar";
 import { EventTimeline } from "./EventTimeline";
-import { updateLibraryVideoDuration, getAnalysis } from "../api/videoLibrary";
+import { updateLibraryVideoDuration, getAnalysis, getTracks } from "../api/videoLibrary";
 import { deriveInsightMarkers } from "../insights";
 import type { DetectedEvent, MatchAnalysis } from "../types";
 
@@ -31,6 +31,7 @@ export function VideoStage() {
   const clearDetectedEvents = useBoardStore((s) => s.clearDetectedEvents);
   const setMatchAnalysis = useBoardStore((s) => s.setMatchAnalysis);
   const setInsightMarkers = useBoardStore((s) => s.setInsightMarkers);
+  const setTracks = useBoardStore((s) => s.setTracks);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -62,6 +63,7 @@ export function VideoStage() {
       clearDetectedEvents();
       setMatchAnalysis(null);
       setInsightMarkers([]);
+      setTracks(null);
     };
     if (!libraryId) {
       clear();
@@ -116,6 +118,13 @@ export function VideoStage() {
         setDetectedEvents(events);
         setMatchAnalysis(ma);
         setInsightMarkers(deriveInsightMarkers(ma, events));
+        if (a.summary?.tracks_path) {
+          getTracks(libraryId)
+            .then((t) => !cancelled && setTracks(t))
+            .catch(() => !cancelled && setTracks(null));
+        } else {
+          setTracks(null);
+        }
       })
       .catch(() => {
         if (!cancelled) clear();
@@ -123,7 +132,7 @@ export function VideoStage() {
     return () => {
       cancelled = true;
     };
-  }, [libraryId, setDetectedEvents, clearDetectedEvents, setMatchAnalysis, setInsightMarkers]);
+  }, [libraryId, setDetectedEvents, clearDetectedEvents, setMatchAnalysis, setInsightMarkers, setTracks]);
 
   useEffect(() => {
     if (videoRef.current) videoRef.current.playbackRate = speed;

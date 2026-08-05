@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { Bookmark, DetectedEvent, InsightMarker, KeyMoment, MatchAnalysis, MomentCategory, Shape, Team, Tool } from "./types";
+import type { Bookmark, DetectedEvent, InsightMarker, KeyMoment, MatchAnalysis, MomentCategory, Shape, Team, Tool, TracksDoc } from "./types";
 import { TEAMS as SAMPLE_TEAMS } from "./data/sampleData";
 import { fetchLiveTeams } from "./api/buildTeamData";
 
@@ -59,6 +59,10 @@ interface BoardState {
 
   matchAnalysis: MatchAnalysis | null;
   setMatchAnalysis: (analysis: MatchAnalysis | null) => void;
+
+  // Per-frame tracks (pitch coords) for the animated radar, loaded with a match.
+  tracks: TracksDoc | null;
+  setTracks: (tracks: TracksDoc | null) => void;
 
   // Pre-computed insights from the offline analysis, replayed against the
   // playhead by the insight strip. Set when a match's analysis loads.
@@ -174,6 +178,9 @@ export const useBoardStore = create<BoardState>((set, get) => ({
 
   matchAnalysis: null,
   setMatchAnalysis: (matchAnalysis) => set({ matchAnalysis }),
+
+  tracks: null,
+  setTracks: (tracks) => set({ tracks }),
 
   insightMarkers: [],
   setInsightMarkers: (insightMarkers) => set({ insightMarkers }),

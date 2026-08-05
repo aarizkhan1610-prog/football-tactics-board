@@ -885,6 +885,19 @@
   border-radius: 6px;
 }
 
+/* Animated top-down radar */
+.radar {
+  border: 1px solid #1f3d39;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #16311f;
+  line-height: 0;
+}
+.radar svg {
+  display: block;
+  width: 100%;
+}
+
 /* Live insight strip — sits under the video, above the timeline (coach eyeline) */
 .insight-strip {
   display: flex;
