@@ -79,3 +79,46 @@ def cluster_two_teams(embeddings) -> list[int]:
     reduced = umap.UMAP(n_components=8, n_neighbors=min(15, n - 1)).fit_transform(embeddings)
     labels = KMeans(n_clusters=2, n_init=10, random_state=0).fit_predict(reduced)
     return [int(x) for x in labels]
+
+
+def hex_distance(a: str, b: str) -> float:
+    """Squared RGB distance between two #rrggbb colors (for label alignment)."""
+    ar, ag, ab = int(a[1:3], 16), int(a[3:5], 16), int(a[5:7], 16)
+    br, bg, bb = int(b[1:3], 16), int(b[3:5], 16), int(b[5:7], 16)
+    return (ar - br) ** 2 + (ag - bg) ** 2 + (ab - bb) ** 2
+
+
+class TeamClassifier:
+    """Fit two kits once on a sample of crops, then label any crop by kit.
+
+    Fitting on a subset and predicting the rest is what lets per-frame team
+    assignment scale to a full match without embedding every crop through UMAP
+    fresh — the reducer + KMeans are reused. Labels are arbitrary (0/1); callers
+    align them to Team A/B via jersey colour.
+    """
+
+    def __init__(self) -> None:
+        self._reducer = None
+        self._kmeans = None
+        self._single = False  # degenerate: everything is one team
+
+    def fit(self, crops: list["object"]) -> "TeamClassifier":
+        from sklearn.cluster import KMeans  # type: ignore
+        import umap  # type: ignore
+
+        emb = embed_crops(crops)
+        n = len(emb)
+        if n < 4:
+            self._single = True
+            return self
+        self._reducer = umap.UMAP(n_components=8, n_neighbors=min(15, n - 1)).fit(emb)
+        self._kmeans = KMeans(n_clusters=2, n_init=10, random_state=0).fit(self._reducer.transform(emb))
+        return self
+
+    def predict(self, crops: list["object"]) -> list[int]:
+        if not crops:
+            return []
+        if self._single or self._reducer is None or self._kmeans is None:
+            return [0] * len(crops)
+        reduced = self._reducer.transform(embed_crops(crops))
+        return [int(x) for x in self._kmeans.predict(reduced)]

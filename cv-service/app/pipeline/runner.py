@@ -7,6 +7,7 @@ With weights present, each stage does real work.
 """
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 from typing import Callable
@@ -27,6 +28,11 @@ MAX_TEAM_CROPS = 400
 # recalcs — the camera moves slowly relative to sampling, and pose inference is
 # the expensive part. Set to 1 for per-frame calibration.
 PITCH_RECALC_EVERY = 3
+# Per-frame track persistence (the keystone data layer). Cap records for memory
+# on long videos; write the tracks file downsampled to keep it small — a radar
+# animation is smooth at a few fps.
+MAX_TRACK_RECORDS = 4000
+TRACKS_FILE_FPS = 2.0
 
 ProgressCb = Callable[[float], None]
 
@@ -103,14 +109,15 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     calibrated_frames = 0
     last_H = None                       # most recent good homography, reused between recalcs
     pitch_summary: list[tuple[float, float, int]] = []  # (t, mean_pitch_x, n) per calibrated frame
+    track_crops: list = []                              # one crop per (player, calibrated frame)
+    track_meta: list[tuple[float, int, float, float]] = []  # (t, track_id, pitch_x, pitch_y)
 
     for t, frame in _iter_frames(video_path, fps):
         h, w = frame.shape[:2]
         dets = detection.detect(frame)
-        # Keep the tracker warm (stable IDs) for future event work; the Phase-1
-        # aggregates come straight from the raw detections, which carry reliable
-        # per-box classes — the tracker collapses class identity.
-        tracking.update(dets)
+        # Phase-1 aggregates come from raw detections (reliable per-box classes);
+        # the tracker gives stable IDs used for the per-frame tracks file below.
+        tracks = tracking.update(dets)
 
         players_this_frame = 0
         feet_px: list[tuple[float, float]] = []  # on-pitch players' feet, this frame
@@ -165,6 +172,23 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
                     n_on_pitch += 1
             if n_on_pitch > 0:
                 pitch_summary.append((t, sum_px / n_on_pitch, n_on_pitch))
+
+            # Per-frame tracks: stable-id players projected to pitch coords. Team
+            # labels are assigned in one pass after the loop.
+            for tr in tracks:
+                if tr.cls not in ON_PITCH_CLASSES:
+                    continue
+                tpx, tpy = pitch.project(last_H, tr.bbox[0] + tr.bbox[2] / 2, tr.bbox[1] + tr.bbox[3])
+                if not (0.0 <= tpx <= 1.0 and 0.0 <= tpy <= 1.0):
+                    continue
+                tcrop = _crop_rgb(frame, tr.bbox)
+                if tcrop is None:
+                    continue
+                track_crops.append(tcrop)
+                track_meta.append((round(t, 2), int(tr.id), round(tpx, 4), round(tpy, 4)))
+                if len(track_crops) > 2 * MAX_TRACK_RECORDS:
+                    track_crops = track_crops[::2]
+                    track_meta = track_meta[::2]
 
         frame_count += 1
         if on_progress and frame_count % 25 == 0:
@@ -230,6 +254,58 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
             log.info("Team split over %d crops: A=%d, B=%d", total, na, nb)
         except Exception:  # noqa: BLE001 — degrade honestly, keep the rest of the result
             log.exception("Team classification failed; leaving team split empty")
+
+    # --- Per-frame tracks file (keystone for radar / formations / physical
+    # metrics). Fit the team classifier on a sample, label every tracked player,
+    # align labels to Team A/B by jersey colour so the radar agrees with the
+    # panel, and write a compact, downsampled per-frame file. ---
+    if track_crops:
+        try:
+            import numpy as np
+
+            sample = track_crops
+            if len(track_crops) > MAX_TEAM_CROPS:
+                idx = np.linspace(0, len(track_crops) - 1, MAX_TEAM_CROPS).astype(int)
+                sample = [track_crops[i] for i in idx]
+            clf = team_cls.TeamClassifier().fit(sample)
+            labels = clf.predict(track_crops)
+
+            # Map cluster 0/1 -> "A"/"B" by matching cluster colour to the team
+            # colours already on the result.
+            crops0 = [c for c, lbl in zip(track_crops, labels) if lbl == 0]
+            hex0 = team_cls.dominant_hex(crops0) if crops0 else "#888888"
+            zero_is_a = team_cls.hex_distance(hex0, result.teams.A.color) <= team_cls.hex_distance(
+                hex0, result.teams.B.color
+            )
+            team_of = {0: "A" if zero_is_a else "B", 1: "B" if zero_is_a else "A"}
+
+            # Group by exact source-frame time (one record per track id per
+            # frame), then SELECT spaced frames to approximate TRACKS_FILE_FPS —
+            # not merge, which would pile several instants of players together.
+            by_t: dict[float, list] = {}
+            for (t, tid, px, py), lbl in zip(track_meta, labels):
+                by_t.setdefault(t, []).append({"id": tid, "team": team_of[lbl], "x": px, "y": py})
+            step = 1.0 / TRACKS_FILE_FPS
+            frames_list = []
+            last_t = -1e9
+            for t in sorted(by_t):
+                if t - last_t >= step - 1e-9:
+                    frames_list.append({"t": t, "players": by_t[t]})
+                    last_t = t
+            tracks_doc = {
+                "fps": TRACKS_FILE_FPS,
+                "pitch": {"length": pitch.PITCH_LENGTH_CM, "width": pitch.PITCH_WIDTH_CM},
+                "frames": frames_list,
+            }
+            out_path = Path(video_path).with_suffix(".tracks.json")
+            out_path.write_text(json.dumps(tracks_doc))
+            result.tracks_path = out_path.name
+            log.info(
+                "Wrote tracks file %s — %d frames, %d records",
+                out_path.name, len(tracks_doc["frames"]), len(track_meta),
+            )
+        except Exception:  # noqa: BLE001 — non-fatal; the rest of the result stands
+            log.exception("Track persistence failed; leaving tracks_path unset")
 
     if on_progress:
         on_progress(1.0)

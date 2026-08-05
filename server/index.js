@@ -220,6 +220,16 @@ app.get("/api/videos/:id/analysis", (req, res) => {
   res.json(toApiJob(job));
 });
 
+// Per-frame tracks written by the CV service alongside the video (large, so
+// served from disk rather than embedded in the analysis JSON).
+app.get("/api/videos/:id/tracks", (req, res) => {
+  const video = getVideoById(req.params.id);
+  if (!video) return res.status(404).json({ error: "Video not found" });
+  const tracksFile = path.join(STORAGE_DIR, `${path.parse(video.filename).name}.tracks.json`);
+  if (!fs.existsSync(tracksFile)) return res.status(404).json({ error: "No tracks for this video" });
+  res.type("application/json").sendFile(tracksFile);
+});
+
 app.use((err, _req, res, _next) => {
   if (err instanceof multer.MulterError || err) {
     return res.status(400).json({ error: err.message });
