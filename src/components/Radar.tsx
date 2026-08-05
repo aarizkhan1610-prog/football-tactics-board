@@ -6,18 +6,54 @@ import type { TrackFrame } from "../types";
 const W = 120;
 const H = 70;
 
-/** Nearest frame to time t via binary search (frames are time-ordered). */
-function nearestFrame(frames: TrackFrame[], t: number): TrackFrame | null {
-  if (frames.length === 0) return null;
+interface Dot {
+  id: number;
+  team: "A" | "B";
+  x: number;
+  y: number;
+  opacity: number;
+}
+
+/**
+ * Player dots at time t, interpolated between the two bracketing track frames.
+ * Matched track ids glide between positions; ids present in only one frame
+ * cross-fade in/out, so motion is smooth despite the low frame rate and the
+ * occasional id churn.
+ */
+function interpolatedDots(frames: TrackFrame[], t: number): Dot[] {
+  if (frames.length === 0) return [];
+  // Largest index i with frames[i].t <= t.
   let lo = 0;
   let hi = frames.length - 1;
-  while (lo < hi) {
+  let i = 0;
+  while (lo <= hi) {
     const mid = (lo + hi) >> 1;
-    if (frames[mid].t < t) lo = mid + 1;
-    else hi = mid;
+    if (frames[mid].t <= t) {
+      i = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
   }
-  if (lo > 0 && Math.abs(frames[lo - 1].t - t) <= Math.abs(frames[lo].t - t)) return frames[lo - 1];
-  return frames[lo];
+  const prev = frames[i];
+  const next = frames[i + 1];
+  if (t <= frames[0].t || !next) {
+    const f = t <= frames[0].t ? frames[0] : prev;
+    return f.players.map((p) => ({ ...p, opacity: 1 }));
+  }
+  const span = next.t - prev.t || 1;
+  const frac = Math.min(1, Math.max(0, (t - prev.t) / span));
+  const prevById = new Map(prev.players.map((p) => [p.id, p]));
+  const nextById = new Map(next.players.map((p) => [p.id, p]));
+  const dots: Dot[] = [];
+  for (const id of new Set([...prevById.keys(), ...nextById.keys()])) {
+    const a = prevById.get(id);
+    const b = nextById.get(id);
+    if (a && b) dots.push({ id, team: b.team, x: a.x + (b.x - a.x) * frac, y: a.y + (b.y - a.y) * frac, opacity: 1 });
+    else if (a) dots.push({ id, team: a.team, x: a.x, y: a.y, opacity: 1 - frac });
+    else if (b) dots.push({ id, team: b.team, x: b.x, y: b.y, opacity: frac });
+  }
+  return dots;
 }
 
 /**
@@ -33,7 +69,7 @@ export function Radar() {
 
   if (!tracks || tracks.frames.length === 0) return null;
 
-  const frame = nearestFrame(tracks.frames, videoTime);
+  const dots = interpolatedDots(tracks.frames, videoTime);
   const colorA = teamA?.color ?? "#3b82f6";
   const colorB = teamB?.color ?? "#ef4444";
   const line = "rgba(210,232,220,0.45)";
@@ -58,13 +94,14 @@ export function Radar() {
             <circle cx={W - 11} cy={H / 2} r="0.5" fill={line} stroke="none" />
             <circle cx={W / 2} cy={H / 2} r="0.5" fill={line} stroke="none" />
           </g>
-          {frame?.players.map((p) => (
+          {dots.map((p) => (
             <circle
               key={p.id}
               cx={p.x * W}
               cy={p.y * H}
               r="1.7"
               fill={p.team === "A" ? colorA : colorB}
+              fillOpacity={p.opacity}
               stroke="#0b120f"
               strokeWidth="0.4"
             />

@@ -23,7 +23,14 @@ def _load():
     if _tracker is None:
         import supervision as sv  # type: ignore
 
-        _tracker = sv.ByteTrack()
+        # minimum_consecutive_frames=2 suppresses one-frame spurious detections
+        # (a major source of id churn / dot pop-in on broadcast footage);
+        # lost_track_buffer keeps a track alive across brief occlusions so it
+        # keeps its id instead of being reissued a new one.
+        try:
+            _tracker = sv.ByteTrack(lost_track_buffer=45, minimum_consecutive_frames=2)
+        except TypeError:  # older supervision without these kwargs
+            _tracker = sv.ByteTrack()
     return _tracker
 
 
