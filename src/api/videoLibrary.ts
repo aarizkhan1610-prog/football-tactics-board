@@ -107,6 +107,19 @@ export async function getTracks(id: string): Promise<TracksDoc | null> {
   return res.json();
 }
 
+export async function exportHighlights(id: string, moments: { t: number }[]): Promise<Blob> {
+  const res = await fetch(`${API_BASE}/api/videos/${id}/clips`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ moments }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}) as { error?: string });
+    throw new Error(body.error || "Clip export failed");
+  }
+  return res.blob();
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

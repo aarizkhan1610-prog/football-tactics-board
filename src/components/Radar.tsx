@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useBoardStore } from "../store";
 import type { TrackFrame } from "../types";
 
@@ -56,12 +57,54 @@ function interpolatedDots(frames: TrackFrame[], t: number): Dot[] {
   return dots;
 }
 
+interface AvgDot {
+  id: number;
+  team: "A" | "B";
+  x: number;
+  y: number;
+  weight: number; // fraction of frames the track appears in (0..1)
+}
+
 /**
- * Animated top-down radar. Reads the per-frame tracks file and draws each
- * tracked player as a team-coloured dot in real pitch coordinates, snapping to
- * the frame nearest the playhead so it animates as the video plays.
+ * Each track's average pitch position over the match — a formation / average-
+ * positions map. Filters out short-lived churn ids so the picture reflects the
+ * players who were consistently on the pitch.
+ */
+function averagePositions(frames: TrackFrame[]): AvgDot[] {
+  const acc = new Map<number, { sx: number; sy: number; n: number; a: number; b: number }>();
+  for (const f of frames) {
+    for (const p of f.players) {
+      const e = acc.get(p.id) ?? { sx: 0, sy: 0, n: 0, a: 0, b: 0 };
+      e.sx += p.x;
+      e.sy += p.y;
+      e.n += 1;
+      if (p.team === "A") e.a += 1;
+      else e.b += 1;
+      acc.set(p.id, e);
+    }
+  }
+  const minAppear = Math.max(3, Math.round(frames.length * 0.15));
+  const out: AvgDot[] = [];
+  for (const [id, e] of acc) {
+    if (e.n < minAppear) continue;
+    out.push({ id, team: e.a >= e.b ? "A" : "B", x: e.sx / e.n, y: e.sy / e.n, weight: e.n / frames.length });
+  }
+  return out;
+}
+
+/** Mean pitch-x of one team's average positions (their overall line height). */
+function teamMeanX(dots: AvgDot[], team: "A" | "B"): number | null {
+  const xs = dots.filter((d) => d.team === team).map((d) => d.x);
+  return xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null;
+}
+
+/**
+ * Top-down radar over the per-frame tracks file. Two modes: Live animates each
+ * tracked player synced to the playhead; Average shows season-style mean
+ * positions (a formation map) with each team's average line.
  */
 export function Radar() {
+  const [mode, setMode] = useState<"live" | "avg">("live");
   const tracks = useBoardStore((s) => s.tracks);
   const videoTime = useBoardStore((s) => s.videoTime);
   const teamA = useBoardStore((s) => s.matchAnalysis?.teamA ?? null);
@@ -69,14 +112,24 @@ export function Radar() {
 
   if (!tracks || tracks.frames.length === 0) return null;
 
-  const dots = interpolatedDots(tracks.frames, videoTime);
   const colorA = teamA?.color ?? "#3b82f6";
   const colorB = teamB?.color ?? "#ef4444";
   const line = "rgba(210,232,220,0.45)";
 
+  const live = interpolatedDots(tracks.frames, videoTime);
+  const avg = mode === "avg" ? averagePositions(tracks.frames) : [];
+  const avgLineA = mode === "avg" ? teamMeanX(avg, "A") : null;
+  const avgLineB = mode === "avg" ? teamMeanX(avg, "B") : null;
+
   return (
     <>
-      <p className="footage-sub">Live radar (top-down)</p>
+      <div className="radar-head">
+        <p className="footage-sub" style={{ margin: 0 }}>Radar (top-down)</p>
+        <div className="radar-toggle">
+          <button className={mode === "live" ? "on" : ""} onClick={() => setMode("live")}>Live</button>
+          <button className={mode === "avg" ? "on" : ""} onClick={() => setMode("avg")}>Average</button>
+        </div>
+      </div>
       <div className="radar">
         <svg viewBox={`0 0 ${W} ${H}`} width="100%" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Top-down player radar">
           <rect x="0" y="0" width={W} height={H} fill="#16311f" />
@@ -84,32 +137,43 @@ export function Radar() {
             <rect x="1" y="1" width={W - 2} height={H - 2} />
             <line x1={W / 2} y1="1" x2={W / 2} y2={H - 1} />
             <circle cx={W / 2} cy={H / 2} r="9.15" />
-            {/* left boxes + spot */}
             <rect x="1" y="14.5" width="20.15" height="41" />
             <rect x="1" y="25.84" width="5.5" height="18.32" />
             <circle cx="11" cy={H / 2} r="0.5" fill={line} stroke="none" />
-            {/* right boxes + spot */}
             <rect x={W - 1 - 20.15} y="14.5" width="20.15" height="41" />
             <rect x={W - 1 - 5.5} y="25.84" width="5.5" height="18.32" />
             <circle cx={W - 11} cy={H / 2} r="0.5" fill={line} stroke="none" />
             <circle cx={W / 2} cy={H / 2} r="0.5" fill={line} stroke="none" />
           </g>
-          {dots.map((p) => (
-            <circle
-              key={p.id}
-              cx={p.x * W}
-              cy={p.y * H}
-              r="1.7"
-              fill={p.team === "A" ? colorA : colorB}
-              fillOpacity={p.opacity}
-              stroke="#0b120f"
-              strokeWidth="0.4"
-            />
-          ))}
+
+          {mode === "live" &&
+            live.map((p) => (
+              <circle key={p.id} cx={p.x * W} cy={p.y * H} r="1.7"
+                fill={p.team === "A" ? colorA : colorB} fillOpacity={p.opacity}
+                stroke="#0b120f" strokeWidth="0.4" />
+            ))}
+
+          {mode === "avg" && (
+            <>
+              {avgLineA !== null && (
+                <line x1={avgLineA * W} y1="1" x2={avgLineA * W} y2={H - 1} stroke={colorA} strokeWidth="0.5" strokeDasharray="2 2" opacity="0.7" />
+              )}
+              {avgLineB !== null && (
+                <line x1={avgLineB * W} y1="1" x2={avgLineB * W} y2={H - 1} stroke={colorB} strokeWidth="0.5" strokeDasharray="2 2" opacity="0.7" />
+              )}
+              {avg.map((p) => (
+                <circle key={p.id} cx={p.x * W} cy={p.y * H} r={1.4 + p.weight * 1.8}
+                  fill={p.team === "A" ? colorA : colorB} fillOpacity={0.5 + p.weight * 0.5}
+                  stroke="#0b120f" strokeWidth="0.4" />
+              ))}
+            </>
+          )}
         </svg>
       </div>
       <p className="cv-caveat">
-        Tracked players in real pitch coordinates, synced to playback ({tracks.frames.length} frames · {tracks.fps} fps).
+        {mode === "live"
+          ? `Tracked players in real pitch coordinates, synced to playback (${tracks.frames.length} frames · ${tracks.fps} fps).`
+          : `Average position of each consistently-tracked player; dashed lines mark each team's mean line. Dot size scales with time on screen.`}
       </p>
     </>
   );

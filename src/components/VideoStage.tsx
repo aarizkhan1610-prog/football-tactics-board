@@ -31,6 +31,7 @@ export function VideoStage() {
   const clearDetectedEvents = useBoardStore((s) => s.clearDetectedEvents);
   const setMatchAnalysis = useBoardStore((s) => s.setMatchAnalysis);
   const setInsightMarkers = useBoardStore((s) => s.setInsightMarkers);
+  const setCurrentVideoId = useBoardStore((s) => s.setCurrentVideoId);
   const setTracks = useBoardStore((s) => s.setTracks);
 
   useEffect(() => {
@@ -47,6 +48,10 @@ export function VideoStage() {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  useEffect(() => {
+    setCurrentVideoId(libraryId);
+  }, [libraryId, setCurrentVideoId]);
 
   useEffect(() => {
     if (seekTarget === null) return;

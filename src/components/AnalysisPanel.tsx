@@ -1,8 +1,11 @@
+import { useMemo, useState } from "react";
 import { useBoardStore } from "../store";
 import { MOMENT_CATEGORIES } from "../types";
 import { CATEGORY_COLORS, formatTime } from "../categoryColors";
 import { Heatmap } from "./Heatmap";
 import { Radar } from "./Radar";
+import { derivePhysical } from "../metrics";
+import { exportHighlights } from "../api/videoLibrary";
 import { HEATMAP_COLS, HEATMAP_ROWS } from "../cv/constants";
 
 function Sparkline({ data }: { data: [number, number][] }) {
@@ -35,6 +38,36 @@ export function AnalysisPanel() {
 
   const detectedEvents = useBoardStore((s) => s.detectedEvents);
   const matchAnalysis = useBoardStore((s) => s.matchAnalysis);
+  const tracks = useBoardStore((s) => s.tracks);
+  const currentVideoId = useBoardStore((s) => s.currentVideoId);
+  const physical = useMemo(() => (tracks ? derivePhysical(tracks) : null), [tracks]);
+
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const clipMoments = [
+    ...detectedEvents.map((e) => ({ t: e.videoTime })),
+    ...keyMoments.map((m) => ({ t: m.videoTime })),
+  ];
+
+  const handleExport = async () => {
+    if (!currentVideoId || clipMoments.length === 0) return;
+    setExporting(true);
+    setExportError(null);
+    try {
+      const blob = await exportHighlights(currentVideoId, clipMoments);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "highlights.mp4";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setExportError(e instanceof Error ? e.message : "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const sorted = [...keyMoments].sort((a, b) => a.videoTime - b.videoTime);
 
@@ -53,6 +86,42 @@ export function AnalysisPanel() {
         <div className="footage-box">
           <h3 className="panel-subtitle" style={{ marginTop: 0 }}>From footage (CV model)</h3>
           <Radar />
+          {physical && physical.trackCount > 0 && (
+            <>
+              <p className="footage-sub">Physical (estimated)</p>
+              <div className="footage-stats">
+                <div className="footage-stat">
+                  <span className="footage-stat-value">{(physical.totalDistanceM / 1000).toFixed(1)}<span className="unit"> km</span></span>
+                  <span className="footage-stat-label">distance tracked</span>
+                </div>
+                <div className="footage-stat">
+                  <span className="footage-stat-value">{Math.round(physical.peakSpeedKmh)}<span className="unit"> km/h</span></span>
+                  <span className="footage-stat-label">peak speed</span>
+                </div>
+              </div>
+              <table className="metric-table">
+                <thead>
+                  <tr><th>Track</th><th>Dist</th><th>Top</th><th>Time</th></tr>
+                </thead>
+                <tbody>
+                  {physical.perTrack.slice(0, 5).map((tk) => (
+                    <tr key={tk.id}>
+                      <td>
+                        <span className="moment-tag-dot" style={{ background: tk.team === "A" ? matchAnalysis.teamA?.color ?? "#3b82f6" : matchAnalysis.teamB?.color ?? "#ef4444" }} />
+                        #{tk.id}
+                      </td>
+                      <td>{Math.round(tk.distanceM)} m</td>
+                      <td>{Math.round(tk.topSpeedKmh)} km/h</td>
+                      <td>{Math.round(tk.seconds)} s</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="cv-caveat">
+                Indicative — fragmented by tracking id churn and calibration noise; teleport-like jumps excluded.
+              </p>
+            </>
+          )}
           <div className="footage-stats">
             <div className="footage-stat">
               <span className="footage-stat-value">{matchAnalysis.avgPlayers}</span>
@@ -136,6 +205,16 @@ export function AnalysisPanel() {
             ))}
           </ul>
         </>
+      )}
+
+      {currentVideoId && clipMoments.length > 0 && (
+        <div className="export-row">
+          <button className="btn export-btn" disabled={exporting} onClick={handleExport}>
+            {exporting ? "Building reel…" : `⬇ Export highlights (${clipMoments.length})`}
+          </button>
+          <span className="export-hint">A clip around each detected event and tagged moment, stitched into one video.</span>
+          {exportError && <span className="data-source-error">{exportError}</span>}
+        </div>
       )}
 
       <p className="analysis-hint">Tag a moment at the current video time:</p>

@@ -64,6 +64,10 @@ interface BoardState {
   tracks: TracksDoc | null;
   setTracks: (tracks: TracksDoc | null) => void;
 
+  // Id of the stored match currently open (for exports); null for local files.
+  currentVideoId: string | null;
+  setCurrentVideoId: (id: string | null) => void;
+
   // Pre-computed insights from the offline analysis, replayed against the
   // playhead by the insight strip. Set when a match's analysis loads.
   insightMarkers: InsightMarker[];
@@ -181,6 +185,9 @@ export const useBoardStore = create<BoardState>((set, get) => ({
 
   tracks: null,
   setTracks: (tracks) => set({ tracks }),
+
+  currentVideoId: null,
+  setCurrentVideoId: (currentVideoId) => set({ currentVideoId }),
 
   insightMarkers: [],
   setInsightMarkers: (insightMarkers) => set({ insightMarkers }),

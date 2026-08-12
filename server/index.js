@@ -2,7 +2,9 @@ import express from "express";
 import cors from "cors";
 import multer from "multer";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
@@ -27,6 +29,20 @@ const CV_SERVICE_URL = process.env.CV_SERVICE_URL || "http://localhost:8000";
 const CV_POLL_INTERVAL_MS = 1500;
 const CV_POLL_TIMEOUT_MS = 30 * 60 * 1000; // 30 min — full match at faster-than-realtime
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024; // 4GB — generous for full match footage
+const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
+
+// Run ffmpeg with the given args; resolves on exit 0, rejects otherwise.
+function runFfmpeg(args) {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(FFMPEG, args, { stdio: ["ignore", "ignore", "pipe"] });
+    let stderr = "";
+    proc.stderr.on("data", (d) => (stderr += d.toString()));
+    proc.on("error", reject); // e.g. ffmpeg not installed
+    proc.on("close", (code) =>
+      code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${stderr.slice(-400)}`))
+    );
+  });
+}
 
 fs.mkdirSync(STORAGE_DIR, { recursive: true });
 
@@ -228,6 +244,50 @@ app.get("/api/videos/:id/tracks", (req, res) => {
   const tracksFile = path.join(STORAGE_DIR, `${path.parse(video.filename).name}.tracks.json`);
   if (!fs.existsSync(tracksFile)) return res.status(404).json({ error: "No tracks for this video" });
   res.type("application/json").sendFile(tracksFile);
+});
+
+// Cut a highlights reel: one clip per moment (pre/post seconds around it),
+// concatenated into a single mp4 and streamed back for download.
+app.post("/api/videos/:id/clips", async (req, res) => {
+  const video = getVideoById(req.params.id);
+  if (!video) return res.status(404).json({ error: "Video not found" });
+  const filePath = path.join(STORAGE_DIR, video.filename);
+  if (!fs.existsSync(filePath)) return res.status(404).json({ error: "Video file missing" });
+
+  const { moments, pre = 4, post = 4 } = req.body ?? {};
+  if (!Array.isArray(moments) || moments.length === 0) {
+    return res.status(400).json({ error: "Provide at least one moment to clip." });
+  }
+  const times = moments
+    .map((m) => Number(m.t))
+    .filter((t) => Number.isFinite(t) && t >= 0)
+    .sort((a, b) => a - b);
+  if (times.length === 0) return res.status(400).json({ error: "No valid moment times." });
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "ftb-clips-"));
+  try {
+    const segments = [];
+    for (let i = 0; i < times.length; i++) {
+      const start = Math.max(0, times[i] - pre);
+      const seg = path.join(workDir, `seg${i}.mp4`);
+      // Fast seek + stream copy; -avoid_negative_ts keeps the concat clean.
+      await runFfmpeg(["-y", "-ss", String(start), "-i", filePath, "-t", String(pre + post),
+        "-c", "copy", "-avoid_negative_ts", "make_zero", seg]);
+      if (fs.existsSync(seg) && fs.statSync(seg).size > 0) segments.push(seg);
+    }
+    if (segments.length === 0) throw new Error("No clips could be produced.");
+
+    const listFile = path.join(workDir, "list.txt");
+    fs.writeFileSync(listFile, segments.map((p) => `file '${p}'`).join("\n"));
+    const out = path.join(workDir, "highlights.mp4");
+    await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-c", "copy", out]);
+
+    res.download(out, "highlights.mp4", () => fs.rmSync(workDir, { recursive: true, force: true }));
+  } catch (err) {
+    fs.rmSync(workDir, { recursive: true, force: true });
+    const msg = err && err.code === "ENOENT" ? "ffmpeg is not installed on the server." : err.message;
+    res.status(500).json({ error: msg || "Clip export failed." });
+  }
 });
 
 app.use((err, _req, res, _next) => {
