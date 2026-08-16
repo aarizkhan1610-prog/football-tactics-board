@@ -44,9 +44,9 @@ PRESETS = {
         "output": "ball.pt",
         "base": "yolov8m.pt",
         "task": "detect",
-        "roboflow": ("roboflow-jvuqo", "football-players-detection-3zvbc", 1),
+        "roboflow": ("roboflow-jvuqo", "football-ball-detection-rejhg", 1),
         "imgsz": 1280,
-        "note": "Filter the dataset to the ball class, or use a ball-specific dataset.",
+        "note": "Small, fast object — train at high imgsz; a dedicated ball dataset beats the ball class of a general model.",
     },
     "pitch": {
         "output": "pitch.pt",

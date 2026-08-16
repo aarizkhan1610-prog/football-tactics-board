@@ -140,6 +140,7 @@ export interface TrackPlayer {
 export interface TrackFrame {
   t: number;
   players: TrackPlayer[];
+  ball?: { x: number; y: number };
 }
 
 /** Per-frame tracks written by the CV service, for the animated radar. */

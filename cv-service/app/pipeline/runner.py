@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..config import settings
-from . import detection, tracking, pitch, teams as team_cls, events as event_rules
+from . import detection, tracking, pitch, ball as ball_det, teams as team_cls, events as event_rules
 from .schema import AnalysisResult, empty_result, HEATMAP_COLS, HEATMAP_ROWS
 
 log = logging.getLogger("cv.runner")
@@ -111,6 +111,7 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     pitch_summary: list[tuple[float, float, int]] = []  # (t, mean_pitch_x, n) per calibrated frame
     track_crops: list = []                              # one crop per (player, calibrated frame)
     track_meta: list[tuple[float, int, float, float]] = []  # (t, track_id, pitch_x, pitch_y)
+    ball_meta: list[tuple[float, float, float]] = []    # (t, ball_pitch_x, ball_pitch_y)
 
     for t, frame in _iter_frames(video_path, fps):
         h, w = frame.shape[:2]
@@ -189,6 +190,20 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
                 if len(track_crops) > 2 * MAX_TRACK_RECORDS:
                     track_crops = track_crops[::2]
                     track_meta = track_meta[::2]
+
+            # Ball: use the dedicated model when present, else the player model's
+            # ball class (weaker, but free). Project its centre to pitch coords.
+            ball_px = None
+            if ball_det.available():
+                ball_px = ball_det.detect_ball(frame)
+            else:
+                ball_dets = [d for d in dets if d.cls == "ball"]
+                if ball_dets:
+                    ball_px = max(ball_dets, key=lambda d: d.score).bbox
+            if ball_px is not None:
+                bpx, bpy = pitch.project(last_H, ball_px[0] + ball_px[2] / 2, ball_px[1] + ball_px[3] / 2)
+                if 0.0 <= bpx <= 1.0 and 0.0 <= bpy <= 1.0:
+                    ball_meta.append((round(t, 2), round(bpx, 4), round(bpy, 4)))
 
         frame_count += 1
         if on_progress and frame_count % 25 == 0:
@@ -285,12 +300,16 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
             by_t: dict[float, list] = {}
             for (t, tid, px, py), lbl in zip(track_meta, labels):
                 by_t.setdefault(t, []).append({"id": tid, "team": team_of[lbl], "x": px, "y": py})
+            ball_by_t = {bt: (bx, by) for (bt, bx, by) in ball_meta}
             step = 1.0 / TRACKS_FILE_FPS
             frames_list = []
             last_t = -1e9
             for t in sorted(by_t):
                 if t - last_t >= step - 1e-9:
-                    frames_list.append({"t": t, "players": by_t[t]})
+                    frame = {"t": t, "players": by_t[t]}
+                    if t in ball_by_t:
+                        frame["ball"] = {"x": ball_by_t[t][0], "y": ball_by_t[t][1]}
+                    frames_list.append(frame)
                     last_t = t
             tracks_doc = {
                 "fps": TRACKS_FILE_FPS,

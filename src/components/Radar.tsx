@@ -57,6 +57,31 @@ function interpolatedDots(frames: TrackFrame[], t: number): Dot[] {
   return dots;
 }
 
+/** Ball position at time t, interpolated between bracketing frames, or null. */
+function interpolatedBall(frames: TrackFrame[], t: number): { x: number; y: number } | null {
+  if (frames.length === 0) return null;
+  let lo = 0;
+  let hi = frames.length - 1;
+  let i = 0;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].t <= t) {
+      i = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  const prev = frames[i];
+  const next = frames[i + 1];
+  if (t <= frames[0].t || !next) return (t <= frames[0].t ? frames[0] : prev).ball ?? null;
+  if (prev.ball && next.ball) {
+    const frac = Math.min(1, Math.max(0, (t - prev.t) / (next.t - prev.t || 1)));
+    return { x: prev.ball.x + (next.ball.x - prev.ball.x) * frac, y: prev.ball.y + (next.ball.y - prev.ball.y) * frac };
+  }
+  return prev.ball ?? next.ball ?? null;
+}
+
 interface AvgDot {
   id: number;
   team: "A" | "B";
@@ -117,6 +142,7 @@ export function Radar() {
   const line = "rgba(210,232,220,0.45)";
 
   const live = interpolatedDots(tracks.frames, videoTime);
+  const ball = mode === "live" ? interpolatedBall(tracks.frames, videoTime) : null;
   const avg = mode === "avg" ? averagePositions(tracks.frames) : [];
   const avgLineA = mode === "avg" ? teamMeanX(avg, "A") : null;
   const avgLineB = mode === "avg" ? teamMeanX(avg, "B") : null;
@@ -152,6 +178,13 @@ export function Radar() {
                 fill={p.team === "A" ? colorA : colorB} fillOpacity={p.opacity}
                 stroke="#0b120f" strokeWidth="0.4" />
             ))}
+          {mode === "live" && ball && (
+            <g>
+              {/* Yellow ring keeps the ball findable even against a white kit. */}
+              <circle cx={ball.x * W} cy={ball.y * H} r="2.4" fill="none" stroke="#facc15" strokeWidth="0.5" opacity="0.9" />
+              <circle cx={ball.x * W} cy={ball.y * H} r="1.05" fill="#ffffff" stroke="#0b120f" strokeWidth="0.5" />
+            </g>
+          )}
 
           {mode === "avg" && (
             <>
