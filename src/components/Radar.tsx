@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useBoardStore } from "../store";
 import type { TrackFrame } from "../types";
+
+const NO_FRAMES: TrackFrame[] = [];
 
 // Pitch markings in a 120 x 70 space (metres-ish; matches the 12000x7000 cm
 // SoccerPitchConfiguration the tracks are calibrated to).
@@ -135,15 +137,19 @@ export function Radar() {
   const teamA = useBoardStore((s) => s.matchAnalysis?.teamA ?? null);
   const teamB = useBoardStore((s) => s.matchAnalysis?.teamB ?? null);
 
-  if (!tracks || tracks.frames.length === 0) return null;
+  // Averaging walks every frame, and live playback re-renders several times a
+  // second — so it is computed once per tracks file rather than per tick.
+  const frames = tracks?.frames ?? NO_FRAMES;
+  const avg = useMemo(() => (mode === "avg" ? averagePositions(frames) : []), [frames, mode]);
+
+  if (!tracks || frames.length === 0) return null;
 
   const colorA = teamA?.color ?? "#3b82f6";
   const colorB = teamB?.color ?? "#ef4444";
   const line = "rgba(210,232,220,0.45)";
 
-  const live = interpolatedDots(tracks.frames, videoTime);
-  const ball = mode === "live" ? interpolatedBall(tracks.frames, videoTime) : null;
-  const avg = mode === "avg" ? averagePositions(tracks.frames) : [];
+  const live = interpolatedDots(frames, videoTime);
+  const ball = mode === "live" ? interpolatedBall(frames, videoTime) : null;
   const avgLineA = mode === "avg" ? teamMeanX(avg, "A") : null;
   const avgLineB = mode === "avg" ? teamMeanX(avg, "B") : null;
 

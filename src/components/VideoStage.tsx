@@ -47,7 +47,7 @@ export function VideoStage() {
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [setStageSize]);
 
   useEffect(() => {
     setCurrentVideoId(libraryId);
