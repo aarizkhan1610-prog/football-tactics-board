@@ -35,13 +35,46 @@ describe("deriveInsightMarkers", () => {
     expect(deriveInsightMarkers(analysis(steady(0, 10, 10)), [])).toEqual([]);
   });
 
-  it("keeps a minimum gap between surges so one busy spell is one marker", () => {
+  it("keeps the strongest peak rather than the first one", () => {
     const markers = deriveInsightMarkers(
-      analysis([...steady(0, 4, 10), [4, 20], ...steady(5, 8, 10), [8, 22], [9, 10]]),
+      analysis([...steady(0, 4, 10), [4, 20], ...steady(5, 8, 10), [8, 26], [9, 10]]),
       []
     );
 
-    expect(markers.map((m) => m.videoTime)).toEqual([4]);
+    expect(markers.map((m) => m.videoTime)).toEqual([8]);
+  });
+
+  it("does not let repeated activity peaks fill the whole budget", () => {
+    // Nine peaks, nothing else to say: the coach should not get nine copies of
+    // the same sentence.
+    const spiky: [number, number][] = [];
+    for (let i = 0; i < 9; i++) spiky.push(...steady(i * 4, i * 4 + 3, 10), [i * 4 + 3, 20]);
+    const markers = deriveInsightMarkers(analysis(spiky), []);
+
+    expect(markers.length).toBeLessThanOrEqual(1 + spiky.length / 9);
+    expect(markers.every((m) => m.kind === "surge")).toBe(true);
+  });
+
+  it("gives a short clip a floor of insights and a long one a matched rate", () => {
+    const events = (n: number, spacing: number): DetectedEvent[] =>
+      Array.from({ length: n }, (_, i) => ({
+        id: `det-${i}`,
+        videoTime: i * spacing,
+        type: "Transition (left->right)",
+        team: null,
+      }));
+
+    // 20s of play: the floor applies, so a handful still surface.
+    expect(deriveInsightMarkers(analysis(steady(0, 20, 10)), events(8, 5))).toHaveLength(3);
+
+    // 900s of play at ~one insight per 45s: about twenty, not all thirty.
+    const long = deriveInsightMarkers(
+      analysis([[0, 10], [900, 10]]),
+      events(30, 30)
+    );
+    expect(long).toHaveLength(20);
+    // Thinned across the whole match, not cut off at the twentieth event.
+    expect(long[long.length - 1].videoTime).toBe(29 * 30);
   });
 
   it("carries backend events through, labelled with their team", () => {
@@ -59,12 +92,12 @@ describe("deriveInsightMarkers", () => {
   });
 
   it("returns markers in video order", () => {
-    const events: DetectedEvent[] = [{ id: "det-0", videoTime: 6, type: "Shot", team: "A" }];
+    const events: DetectedEvent[] = [{ id: "det-0", videoTime: 12, type: "Shot", team: "A" }];
     const markers = deriveInsightMarkers(
-      analysis([...steady(0, 4, 10), [4, 20], ...steady(5, 8, 10)]),
+      analysis([...steady(0, 4, 10), [4, 20], ...steady(5, 16, 10)]),
       events
     );
 
-    expect(markers.map((m) => m.videoTime)).toEqual([4, 6]);
+    expect(markers.map((m) => m.videoTime)).toEqual([4, 12]);
   });
 });
