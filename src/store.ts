@@ -7,6 +7,11 @@ const BOOKMARKS_KEY = "ftb.bookmarks";
 const LIVE_TEAMS_KEY = "ftb.liveTeams";
 const KEY_MOMENTS_KEY = "ftb.keyMoments";
 
+// Moments and bookmarks are timestamps into one specific match, so they are
+// stored per video id. Footage opened from disk or a URL has no id and shares
+// this bucket.
+const LOCAL_SCOPE = "local";
+
 function loadJSON<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -18,6 +23,14 @@ function loadJSON<T>(key: string, fallback: T): T {
 
 function persistJSON(key: string, value: unknown) {
   localStorage.setItem(key, JSON.stringify(value));
+}
+
+function loadScoped<T>(key: string, scope: string): T[] {
+  return loadJSON<Record<string, T[]>>(key, {})[scope] ?? [];
+}
+
+function persistScoped<T>(key: string, scope: string, value: T[]) {
+  persistJSON(key, { ...loadJSON<Record<string, T[]>>(key, {}), [scope]: value });
 }
 
 interface LiveTeamsCache {
@@ -110,7 +123,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   past: [],
   future: [],
   selectedShapeId: null,
-  bookmarks: loadJSON(BOOKMARKS_KEY, []),
+  bookmarks: loadScoped<Bookmark>(BOOKMARKS_KEY, LOCAL_SCOPE),
   videoTime: 0,
   videoDuration: 0,
   seekTarget: null,
@@ -145,7 +158,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   resetToSampleData: () =>
     set({ teams: SAMPLE_TEAMS, dataSource: "sample", liveDataMeta: null, liveDataError: null }),
 
-  keyMoments: loadJSON(KEY_MOMENTS_KEY, []),
+  keyMoments: loadScoped<KeyMoment>(KEY_MOMENTS_KEY, LOCAL_SCOPE),
 
   addKeyMoment: (category) => {
     const moment: KeyMoment = {
@@ -155,24 +168,24 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       note: "",
     };
     const next = [...get().keyMoments, moment];
-    persistJSON(KEY_MOMENTS_KEY, next);
+    persistScoped(KEY_MOMENTS_KEY, get().currentVideoId ?? LOCAL_SCOPE, next);
     set({ keyMoments: next });
   },
 
   updateKeyMomentNote: (id, note) => {
     const next = get().keyMoments.map((m) => (m.id === id ? { ...m, note } : m));
-    persistJSON(KEY_MOMENTS_KEY, next);
+    persistScoped(KEY_MOMENTS_KEY, get().currentVideoId ?? LOCAL_SCOPE, next);
     set({ keyMoments: next });
   },
 
   removeKeyMoment: (id) => {
     const next = get().keyMoments.filter((m) => m.id !== id);
-    persistJSON(KEY_MOMENTS_KEY, next);
+    persistScoped(KEY_MOMENTS_KEY, get().currentVideoId ?? LOCAL_SCOPE, next);
     set({ keyMoments: next });
   },
 
   clearKeyMoments: () => {
-    persistJSON(KEY_MOMENTS_KEY, []);
+    persistScoped(KEY_MOMENTS_KEY, get().currentVideoId ?? LOCAL_SCOPE, []);
     set({ keyMoments: [] });
   },
 
@@ -187,7 +200,14 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   setTracks: (tracks) => set({ tracks }),
 
   currentVideoId: null,
-  setCurrentVideoId: (currentVideoId) => set({ currentVideoId }),
+  setCurrentVideoId: (currentVideoId) => {
+    const scope = currentVideoId ?? LOCAL_SCOPE;
+    set({
+      currentVideoId,
+      keyMoments: loadScoped<KeyMoment>(KEY_MOMENTS_KEY, scope),
+      bookmarks: loadScoped<Bookmark>(BOOKMARKS_KEY, scope),
+    });
+  },
 
   insightMarkers: [],
   setInsightMarkers: (insightMarkers) => set({ insightMarkers }),
@@ -266,7 +286,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
       shapes,
     };
     const next = [...bookmarks, bookmark];
-    persistJSON(BOOKMARKS_KEY, next);
+    persistScoped(BOOKMARKS_KEY, get().currentVideoId ?? LOCAL_SCOPE, next);
     set({ bookmarks: next });
   },
 
@@ -285,7 +305,7 @@ export const useBoardStore = create<BoardState>((set, get) => ({
 
   deleteBookmark: (id) => {
     const next = get().bookmarks.filter((b) => b.id !== id);
-    persistJSON(BOOKMARKS_KEY, next);
+    persistScoped(BOOKMARKS_KEY, get().currentVideoId ?? LOCAL_SCOPE, next);
     set({ bookmarks: next });
   },
 
