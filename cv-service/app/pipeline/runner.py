@@ -24,9 +24,13 @@ MAX_ACTIVITY_POINTS = 400  # cap the time series so the JSON stays small
 # Cap the player crops fed to SigLIP+KMeans. Clustering once over a uniform
 # sample is enough to separate two kits, and SigLIP on CPU is the slow stage.
 MAX_TEAM_CROPS = 400
-# Re-estimate the pitch homography every N sampled frames and reuse it between
-# recalcs — the camera moves slowly relative to sampling, and pose inference is
-# the expensive part. Set to 1 for per-frame calibration.
+# Re-estimate the pitch homography every N sampled frames and reuse it for the
+# frames in between — the camera moves slowly relative to sampling, and pose
+# inference is the expensive part. A failed re-estimate drops the homography
+# rather than keeping the old one: broadcast footage cuts to replays and
+# close-ups, and a homography from before the cut projects those frames into
+# plausible-looking but meaningless pitch coordinates. Set to 1 for per-frame
+# calibration.
 PITCH_RECALC_EVERY = 3
 # Per-frame track persistence (the keystone data layer). Cap records for memory
 # on long videos; write the tracks file downsampled to keep it small — a radar
@@ -107,7 +111,7 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     team_cells: list[int] = []          # heatmap cell index, parallel to crops
     pitch_heatmap = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
     calibrated_frames = 0
-    last_H = None                       # most recent good homography, reused between recalcs
+    last_H = None                       # homography in force, or None while uncalibrated
     pitch_summary: list[tuple[float, float, int]] = []  # (t, mean_pitch_x, n) per calibrated frame
     track_crops: list = []                              # one crop per (player, calibrated frame)
     track_meta: list[tuple[float, int, float, float]] = []  # (t, track_id, pitch_x, pitch_y)
@@ -151,14 +155,12 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
         total_players += players_this_frame
         activity.append([round(t, 2), players_this_frame])
 
-        # Pitch calibration: (re)estimate a homography periodically and reuse the
-        # most recent good one between recalcs. Project players' feet into real
+        # Pitch calibration: (re)estimate a homography periodically and reuse it
+        # for the frames until the next recalc. Project players' feet into real
         # pitch space to build a geometrically meaningful heatmap. Without
         # pitch.pt, estimate_homography returns None and this degrades to a no-op.
-        if frame_count % PITCH_RECALC_EVERY == 0 or last_H is None:
-            fresh_H = pitch.estimate_homography(frame)
-            if fresh_H is not None:
-                last_H = fresh_H
+        if frame_count % PITCH_RECALC_EVERY == 0:
+            last_H = pitch.estimate_homography(frame)
         if last_H is not None:
             calibrated_frames += 1
             sum_px = 0.0
