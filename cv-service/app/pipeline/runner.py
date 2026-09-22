@@ -20,6 +20,12 @@ log = logging.getLogger("cv.runner")
 
 # Classes that count as "outfield + keeper presence" for positional aggregates.
 ON_PITCH_CLASSES = {"player", "goalkeeper"}
+# Second half of the shot gate. The pitch model sometimes solves a confident
+# homography on a replay or crowd shot (measured on broadcast footage: close-ups
+# yield 5-7 landmarks, wide shots 4-9 — the landmark count alone does not
+# separate them), but the player count does: close-ups show 1-2 on-pitch players
+# where a wide tactical shot shows 12-20.
+MIN_PLAY_PLAYERS = 6
 MAX_ACTIVITY_POINTS = 400  # cap the time series so the JSON stays small
 # Cap the player crops fed to SigLIP+KMeans. Clustering once over a uniform
 # sample is enough to separate two kits, and SigLIP on CPU is the slow stage.
@@ -57,6 +63,22 @@ def _iter_frames(video_path: str, fps: float):
             yield idx / src_fps, frame
         idx += 1
     cap.release()
+
+
+def _sampled_frame_estimate(video_path: str, fps: float) -> int:
+    """How many frames `_iter_frames` will yield, for progress reporting.
+
+    Falls back to a nominal 10k when the container doesn't report a frame count,
+    which keeps progress monotonic (if pessimistic) rather than dividing by zero.
+    """
+    import cv2  # type: ignore
+
+    cap = cv2.VideoCapture(video_path)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    cap.release()
+    step = max(1, int(round(src_fps / fps)))
+    return total // step if total > 0 else 10000
 
 
 def _crop_rgb(frame, bbox, size=(64, 128)):
@@ -98,11 +120,13 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     tracking.reset()
     result = empty_result(video_id, fps, models_ready=True)
 
-    # Phase-1 pass: sample frames → detect → track → accumulate screen-space
-    # aggregates (heatmap of where play is concentrated, players-on-screen over
-    # time, per-class counts). Tactical events additionally require pitch
-    # calibration (pitch.pt) and are gated on it below.
-    frame_count = 0
+    # One pass: sample frames → keep the tactical ones → detect → track →
+    # accumulate. Broadcast footage is a mix of wide tactical play, replays,
+    # close-ups and crowd shots; only the wide shots say anything about the
+    # match, so every aggregate below is over those frames alone (see the shot
+    # gate in the loop).
+    frames_seen = 0
+    expected_frames = _sampled_frame_estimate(video_path, fps)
     total_players = 0
     detection_counts: dict[str, int] = {}
     heatmap = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
@@ -110,27 +134,49 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     team_crops: list = []               # RGB player crops for team clustering
     team_cells: list[int] = []          # heatmap cell index, parallel to crops
     pitch_heatmap = [0.0] * (HEATMAP_COLS * HEATMAP_ROWS)
-    calibrated_frames = 0
+    play_frames = 0
     last_H = None                       # homography in force, or None while uncalibrated
     pitch_summary: list[tuple[float, float, int]] = []  # (t, mean_pitch_x, n) per calibrated frame
     track_crops: list = []                              # one crop per (player, calibrated frame)
     track_meta: list[tuple[float, int, float, float]] = []  # (t, track_id, pitch_x, pitch_y)
     ball_meta: list[tuple[float, float, float]] = []    # (t, ball_pitch_x, ball_pitch_y)
 
-    for t, frame in _iter_frames(video_path, fps):
+    for frame_idx, (t, frame) in enumerate(_iter_frames(video_path, fps)):
+        frames_seen = frame_idx + 1
+        if on_progress and frames_seen % 25 == 0:
+            on_progress(min(0.95, frames_seen / expected_frames))
+
+        # Shot gate, part one. Field landmarks are only visible on a wide shot,
+        # so "did the pitch model solve a homography" mostly answers "is this
+        # football rather than a replay, close-up or crowd shot". Everything
+        # downstream assumes it is: an ungated close-up pours its single giant
+        # player crop into the team split and its camera cut into the activity
+        # series.
+        if frame_idx % PITCH_RECALC_EVERY == 0:
+            last_H = pitch.estimate_homography(frame)
+        if last_H is None:
+            continue
+
         h, w = frame.shape[:2]
         dets = detection.detect(frame)
-        # Phase-1 aggregates come from raw detections (reliable per-box classes);
-        # the tracker gives stable IDs used for the per-frame tracks file below.
+        on_pitch = [d for d in dets if d.cls in ON_PITCH_CLASSES]
+
+        # Part two: too few players for this to be live play, whatever the pitch
+        # model thought it saw.
+        if len(on_pitch) < MIN_PLAY_PLAYERS:
+            continue
+        play_frames += 1
+
+        # Aggregates come from raw detections (reliable per-box classes); the
+        # tracker gives stable IDs used for the per-frame tracks file below.
         tracks = tracking.update(dets)
 
-        players_this_frame = 0
+        players_this_frame = len(on_pitch)
         feet_px: list[tuple[float, float]] = []  # on-pitch players' feet, this frame
         for d in dets:
             detection_counts[d.cls] = detection_counts.get(d.cls, 0) + 1
             if d.cls not in ON_PITCH_CLASSES:
                 continue
-            players_this_frame += 1
             cx = (d.bbox[0] + d.bbox[2] / 2) / max(1, w)
             cy = (d.bbox[1] + d.bbox[3] / 2) / max(1, h)
             col = min(HEATMAP_COLS - 1, max(0, int(cx * HEATMAP_COLS)))
@@ -155,74 +201,66 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
         total_players += players_this_frame
         activity.append([round(t, 2), players_this_frame])
 
-        # Pitch calibration: (re)estimate a homography periodically and reuse it
-        # for the frames until the next recalc. Project players' feet into real
-        # pitch space to build a geometrically meaningful heatmap. Without
-        # pitch.pt, estimate_homography returns None and this degrades to a no-op.
-        if frame_count % PITCH_RECALC_EVERY == 0:
-            last_H = pitch.estimate_homography(frame)
-        if last_H is not None:
-            calibrated_frames += 1
-            sum_px = 0.0
-            n_on_pitch = 0
-            for fx, fy in feet_px:
-                px, py = pitch.project(last_H, fx, fy)
-                if 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0:
-                    pcol = min(HEATMAP_COLS - 1, int(px * HEATMAP_COLS))
-                    prow = min(HEATMAP_ROWS - 1, int(py * HEATMAP_ROWS))
-                    pitch_heatmap[prow * HEATMAP_COLS + pcol] += 1
-                    sum_px += px
-                    n_on_pitch += 1
-            if n_on_pitch > 0:
-                pitch_summary.append((t, sum_px / n_on_pitch, n_on_pitch))
+        # Project players' feet into real pitch space for a geometrically
+        # meaningful heatmap and for where play sat on the pitch.
+        sum_px = 0.0
+        n_on_pitch = 0
+        for fx, fy in feet_px:
+            px, py = pitch.project(last_H, fx, fy)
+            if 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0:
+                pcol = min(HEATMAP_COLS - 1, int(px * HEATMAP_COLS))
+                prow = min(HEATMAP_ROWS - 1, int(py * HEATMAP_ROWS))
+                pitch_heatmap[prow * HEATMAP_COLS + pcol] += 1
+                sum_px += px
+                n_on_pitch += 1
+        if n_on_pitch > 0:
+            pitch_summary.append((t, sum_px / n_on_pitch, n_on_pitch))
 
-            # Per-frame tracks: stable-id players projected to pitch coords. Team
-            # labels are assigned in one pass after the loop.
-            for tr in tracks:
-                if tr.cls not in ON_PITCH_CLASSES:
-                    continue
-                tpx, tpy = pitch.project(last_H, tr.bbox[0] + tr.bbox[2] / 2, tr.bbox[1] + tr.bbox[3])
-                if not (0.0 <= tpx <= 1.0 and 0.0 <= tpy <= 1.0):
-                    continue
-                tcrop = _crop_rgb(frame, tr.bbox)
-                if tcrop is None:
-                    continue
-                track_crops.append(tcrop)
-                track_meta.append((round(t, 2), int(tr.id), round(tpx, 4), round(tpy, 4)))
-                if len(track_crops) > 2 * MAX_TRACK_RECORDS:
-                    track_crops = track_crops[::2]
-                    track_meta = track_meta[::2]
+        # Per-frame tracks: stable-id players projected to pitch coords. Team
+        # labels are assigned in one pass after the loop.
+        for tr in tracks:
+            if tr.cls not in ON_PITCH_CLASSES:
+                continue
+            tpx, tpy = pitch.project(last_H, tr.bbox[0] + tr.bbox[2] / 2, tr.bbox[1] + tr.bbox[3])
+            if not (0.0 <= tpx <= 1.0 and 0.0 <= tpy <= 1.0):
+                continue
+            tcrop = _crop_rgb(frame, tr.bbox)
+            if tcrop is None:
+                continue
+            track_crops.append(tcrop)
+            track_meta.append((round(t, 2), int(tr.id), round(tpx, 4), round(tpy, 4)))
+            if len(track_crops) > 2 * MAX_TRACK_RECORDS:
+                track_crops = track_crops[::2]
+                track_meta = track_meta[::2]
 
-            # Ball: use the dedicated model when present, else the player model's
-            # ball class (weaker, but free). Project its centre to pitch coords.
-            ball_px = None
-            if ball_det.available():
-                ball_px = ball_det.detect_ball(frame)
-            else:
-                ball_dets = [d for d in dets if d.cls == "ball"]
-                if ball_dets:
-                    ball_px = max(ball_dets, key=lambda d: d.score).bbox
-            if ball_px is not None:
-                bpx, bpy = pitch.project(last_H, ball_px[0] + ball_px[2] / 2, ball_px[1] + ball_px[3] / 2)
-                if 0.0 <= bpx <= 1.0 and 0.0 <= bpy <= 1.0:
-                    ball_meta.append((round(t, 2), round(bpx, 4), round(bpy, 4)))
-
-        frame_count += 1
-        if on_progress and frame_count % 25 == 0:
-            on_progress(min(0.95, frame_count / 10000))
+        # Ball: use the dedicated model when present, else the player model's
+        # ball class (weaker, but free). Project its centre to pitch coords.
+        ball_px = None
+        if ball_det.available():
+            ball_px = ball_det.detect_ball(frame)
+        else:
+            ball_dets = [d for d in dets if d.cls == "ball"]
+            if ball_dets:
+                ball_px = max(ball_dets, key=lambda d: d.score).bbox
+        if ball_px is not None:
+            bpx, bpy = pitch.project(last_H, ball_px[0] + ball_px[2] / 2, ball_px[1] + ball_px[3] / 2)
+            if 0.0 <= bpx <= 1.0 and 0.0 <= bpy <= 1.0:
+                ball_meta.append((round(t, 2), round(bpx, 4), round(bpy, 4)))
 
     # Downsample the activity series if it's long, so the stored JSON stays small.
     if len(activity) > MAX_ACTIVITY_POINTS:
         step = len(activity) // MAX_ACTIVITY_POINTS + 1
         activity = activity[::step]
 
-    result.summary.frames_analyzed = frame_count
-    result.summary.avg_players = round(total_players / frame_count, 1) if frame_count else 0.0
+    result.summary.frames_analyzed = frames_seen
+    # Averaged over frames of play only — mixing in replays and close-ups would
+    # describe the edit rather than the match.
+    result.summary.avg_players = round(total_players / play_frames, 1) if play_frames else 0.0
     result.summary.detection_counts = detection_counts
     result.summary.heatmap = heatmap
     result.summary.activity = activity
-    result.summary.pitch_calibrated = calibrated_frames > 0
-    result.summary.calibrated_frac = round(calibrated_frames / frame_count, 3) if frame_count else 0.0
+    result.summary.pitch_calibrated = play_frames > 0
+    result.summary.calibrated_frac = round(play_frames / frames_seen, 3) if frames_seen else 0.0
     result.summary.pitch_heatmap = pitch_heatmap
     # Pitch-calibrated, team-agnostic events over where play sat on the pitch.
     result.summary.events = event_rules.detect_events(pitch_summary)
@@ -233,6 +271,8 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     # (missing optional dep, degenerate sample) leaves the split empty rather
     # than failing the whole analysis.
     if team_crops:
+        if on_progress:
+            on_progress(0.96)  # frames are done; the embedding pass is the tail
         try:
             import numpy as np
 
@@ -277,6 +317,8 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     # align labels to Team A/B by jersey colour so the radar agrees with the
     # panel, and write a compact, downsampled per-frame file. ---
     if track_crops:
+        if on_progress:
+            on_progress(0.98)
         try:
             import numpy as np
 
@@ -331,10 +373,9 @@ def run(video_id: str, video_path: str, on_progress: ProgressCb | None = None) -
     if on_progress:
         on_progress(1.0)
     log.info(
-        "Analyzed %d frames for %s — avg %.1f players/frame, counts=%s, "
-        "pitch_calibrated=%s (%.0f%% of frames), events=%d",
-        frame_count, video_id, result.summary.avg_players, detection_counts,
-        result.summary.pitch_calibrated, 100 * result.summary.calibrated_frac,
-        len(result.summary.events),
+        "Sampled %d frames for %s — %d were play (%.0f%%), avg %.1f players/frame, "
+        "counts=%s, events=%d",
+        frames_seen, video_id, play_frames, 100 * result.summary.calibrated_frac,
+        result.summary.avg_players, detection_counts, len(result.summary.events),
     )
     return result
