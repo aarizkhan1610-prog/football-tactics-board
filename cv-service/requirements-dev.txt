@@ -1,0 +1,5 @@
+# Test dependencies. The suite covers the pure stages (geometry, event rules),
+# so it needs neither model weights nor the heavy CV stack in requirements-cv.txt.
+pytest>=8.0
+numpy
+opencv-python-headless
