@@ -1,10 +1,10 @@
 # Computer-Vision Backend Architecture
 
-Status: **specification + scaffold**. This document describes the offline CV
-pipeline that replaces the in-browser TensorFlow.js tracker. The Python service
-skeleton lives in [`../cv-service/`](../cv-service/). Model weights and training
-are a GPU workflow and are **not** included — this doc explains exactly what
-that entails.
+Status: **implemented** through stage 8, running on `players.pt` and `pitch.pt`.
+This document describes the offline CV pipeline that replaced the in-browser
+TensorFlow.js tracker; the service lives in [`../cv-service/`](../cv-service/).
+Model weights are a GPU workflow and are **not** in the repo — §4 explains how
+to obtain or train them.
 
 ---
 
@@ -64,6 +64,7 @@ Each stage is a module in `cv-service/pipeline/`.
 | # | Stage | Model / method | Output |
 |---|-------|----------------|--------|
 | 1 | **Frame sampling** | decode at N fps (e.g. 5 fps, not 25) | frames |
+| 1b | **Shot gating** | keep frames with a homography **and** ≥6 players | live play only, no replays/close-ups |
 | 2 | **Player/ref detection** | YOLOv8 fine-tuned on football | boxes: player, goalkeeper, referee |
 | 3 | **Ball detection** | *separate* YOLOv8 trained only on the ball | ball box (small, fast object) |
 | 4 | **Tracking** | ByteTrack over stage-2 boxes | stable `track_id` per player across frames |
@@ -101,31 +102,29 @@ rented GPU (Colab/Lambda/RunPod). No proprietary data or licenses required.
 
 ## 5. Data model additions (Node/SQLite)
 
-Add two tables alongside the existing `videos` table (`server/db.js`):
+One table alongside the existing `videos` table (`server/db.js`):
 
 ```sql
 CREATE TABLE analysis_jobs (
   id            TEXT PRIMARY KEY,
-  video_id      TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+  video_id      TEXT NOT NULL,
   status        TEXT NOT NULL,       -- queued | running | done | error
   progress      REAL NOT NULL DEFAULT 0,   -- 0..1
   error         TEXT,
-  fps_sampled   REAL,
+  summary_json  TEXT,                -- the whole result document, once done
   created_at    TEXT NOT NULL,
   finished_at   TEXT
 );
-
-CREATE TABLE analysis_results (
-  video_id      TEXT PRIMARY KEY REFERENCES videos(id) ON DELETE CASCADE,
-  job_id        TEXT NOT NULL,
-  summary_json  TEXT NOT NULL,       -- aggregates: heatmaps, possession, events
-  tracks_path   TEXT NOT NULL        -- path to per-frame tracks file (large, on disk)
-);
 ```
 
-Per-frame tracks can be large (thousands of frames × ~22 boxes), so the bulky
-`tracks` array is written to a file in `storage/` and referenced by path; only
-the compact `summary_json` lives in the DB row for fast listing.
+The result document is small enough to live on the job row; a video's current
+analysis is simply its most recent job. Per-frame tracks are not (thousands of
+frames × ~22 boxes), so the CV service writes them to `<video>.tracks.json` in
+the shared `storage/` folder and the result references it by name.
+
+A job is driven by an in-process poll loop in the Node API, which dies with the
+process — so on boot, `failStaleJobs()` marks any job still `queued`/`running`
+as failed rather than leaving the frontend waiting on a job nobody is running.
 
 ---
 
@@ -134,9 +133,9 @@ the compact `summary_json` lives in the DB row for fast listing.
 New Node endpoints (proxying to the Python service):
 
 ```
-POST   /api/videos/:id/analyze      → create job, enqueue, returns {jobId, status}
-GET    /api/videos/:id/analysis     → job status + (when done) summary
-GET    /api/videos/:id/analysis/tracks → per-frame tracks (streamed from disk)
+POST   /api/videos/:id/analyze   → create job, enqueue, returns the job
+GET    /api/videos/:id/analysis  → job status + (when done) the result document
+GET    /api/videos/:id/tracks    → per-frame tracks (served from disk)
 ```
 
 Python service endpoints (internal, called by Node):
@@ -214,13 +213,15 @@ The frontend maps this onto surfaces it already has:
 
 ## 9. Phased rollout
 
-1. **P1 — detection + tracking + teams (no pitch).** Stages 1–5, 8(partial),
-   9. Gives boxes, stable IDs, team labels, screen-space heatmaps, basic
-   ball-free events. Already a large jump over the current tool.
-2. **P2 — pitch calibration.** Add stages 6–7 → real pitch coordinates, the
-   radar view, and geometrically meaningful heatmaps/events.
+1. **P1 — detection + tracking + teams (no pitch).** ✅ Stages 1–5, 8(partial),
+   9. Boxes, stable IDs, team labels, screen-space heatmaps, ball-free events.
+2. **P2 — pitch calibration.** ✅ Stages 6–7 → real pitch coordinates, the radar
+   view, geometrically meaningful heatmaps, and physical metrics.
 3. **P3 — richer events.** Passes, pressing intensity, defensive line height,
-   from calibrated tracks.
+   from calibrated tracks. Blocked on track quality more than on the rules: at
+   5 fps ByteTrack's IoU association churns ids (tens of ids for one spell of
+   play), so per-player series are fragmented. Tracking in pitch space, or
+   sampling faster for the association step, is the prerequisite.
 
 Each phase is independently shippable and renders through UI surfaces that
 already exist (timeline, heatmap) or one new one (radar).
