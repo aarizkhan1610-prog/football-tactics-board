@@ -14,9 +14,13 @@ function Sparkline({ data }: { data: [number, number][] }) {
   const max = Math.max(1, ...counts);
   const w = 260;
   const h = 40;
+  // Plotted against video time, not sample index: the series skips replays and
+  // close-ups, so evenly spacing the samples would stretch play over the gaps.
+  const t0 = data[0][0];
+  const span = data[data.length - 1][0] - t0 || 1;
   const pts = data
-    .map((d, i) => {
-      const x = (i / (data.length - 1)) * w;
+    .map((d) => {
+      const x = ((d[0] - t0) / span) * w;
       const y = h - (d[1] / max) * (h - 4) - 2;
       return `${x.toFixed(1)},${y.toFixed(1)}`;
     })
@@ -125,11 +129,15 @@ export function AnalysisPanel() {
           <div className="footage-stats">
             <div className="footage-stat">
               <span className="footage-stat-value">{matchAnalysis.avgPlayers}</span>
-              <span className="footage-stat-label">avg players/frame</span>
+              <span className="footage-stat-label">avg players in play</span>
             </div>
             <div className="footage-stat">
-              <span className="footage-stat-value">{matchAnalysis.framesAnalyzed}</span>
-              <span className="footage-stat-label">frames analyzed</span>
+              <span className="footage-stat-value">
+                {Math.round(matchAnalysis.calibratedFrac * matchAnalysis.framesAnalyzed)}
+              </span>
+              <span className="footage-stat-label">
+                frames of play (of {matchAnalysis.framesAnalyzed} sampled)
+              </span>
             </div>
           </div>
           <div className="footage-counts">
@@ -142,7 +150,8 @@ export function AnalysisPanel() {
           {matchAnalysis.heatmap.length > 0 && (
             <>
               <Heatmap grid={matchAnalysis.heatmap} cols={HEATMAP_COLS} rows={HEATMAP_ROWS} />
-              <p className="cv-caveat">Where play was concentrated on screen (not pitch-calibrated).</p>
+              <p className="cv-caveat">Where play was concentrated on screen (not pitch-calibrated).
+                Replays, close-ups and crowd shots are excluded from every figure here.</p>
             </>
           )}
           {matchAnalysis.pitchHeatmap && (
@@ -150,8 +159,8 @@ export function AnalysisPanel() {
               <p className="footage-sub">Pitch position (calibrated)</p>
               <Heatmap grid={matchAnalysis.pitchHeatmap} cols={HEATMAP_COLS} rows={HEATMAP_ROWS} pitch />
               <p className="cv-caveat">
-                Player density in real pitch coordinates via field-line homography —
-                {" "}{Math.round(matchAnalysis.calibratedFrac * 100)}% of frames calibrated.
+                Player density in real pitch coordinates via field-line homography — the
+                {" "}{Math.round(matchAnalysis.calibratedFrac * 100)}% of sampled frames that are live play.
               </p>
             </>
           )}
@@ -178,7 +187,7 @@ export function AnalysisPanel() {
           )}
           {matchAnalysis.activity.length > 1 && (
             <>
-              <p className="footage-sub">Players on screen over time</p>
+              <p className="footage-sub">Players on screen during play</p>
               <Sparkline data={matchAnalysis.activity} />
             </>
           )}

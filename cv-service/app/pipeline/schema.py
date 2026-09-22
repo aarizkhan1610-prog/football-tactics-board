@@ -58,7 +58,10 @@ class Summary(BaseModel):
     # homography). pitch_heatmap is in real pitch space (length x width), so it
     # is geometrically meaningful unlike the screen-space `heatmap`.
     pitch_calibrated: bool = False
-    calibrated_frac: float = 0.0  # fraction of analyzed frames with a valid homography
+    # Fraction of sampled frames kept as live play: a valid homography plus
+    # enough players on screen. Replays, close-ups and crowd shots fail one or
+    # both, and every other figure here is computed over the frames that passed.
+    calibrated_frac: float = 0.0
     pitch_heatmap: list[float] = Field(default_factory=list)  # flat, HEATMAP_ROWS*HEATMAP_COLS
 
 
