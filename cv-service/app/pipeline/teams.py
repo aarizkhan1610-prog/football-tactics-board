@@ -24,6 +24,12 @@ def _load_embedder():
     return _embedder
 
 
+# Crops per forward pass. A full match's tracks run to thousands of crops, and
+# preprocessing them in one call materializes every 224x224x3 tensor at once —
+# gigabytes before the model has seen anything.
+EMBED_BATCH = 64
+
+
 def embed_crops(crops: list["object"]):
     """crops: list of HxWx3 player crops. Returns an (N, D) embedding array."""
     import numpy as np
@@ -31,10 +37,12 @@ def embed_crops(crops: list["object"]):
     if not crops:
         return np.zeros((0, 0))
     model, processor, torch = _load_embedder()
-    inputs = processor(images=crops, return_tensors="pt")
+    batches = []
     with torch.no_grad():
-        feats = model.get_image_features(**inputs)
-    return feats.cpu().numpy()
+        for i in range(0, len(crops), EMBED_BATCH):
+            inputs = processor(images=crops[i : i + EMBED_BATCH], return_tensors="pt")
+            batches.append(model.get_image_features(**inputs).cpu().numpy())
+    return np.concatenate(batches)
 
 
 def dominant_hex(crops: list["object"]) -> str:
