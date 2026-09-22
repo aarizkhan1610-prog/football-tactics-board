@@ -6,6 +6,7 @@ import { fetchLiveTeams } from "./api/buildTeamData";
 const BOOKMARKS_KEY = "ftb.bookmarks";
 const LIVE_TEAMS_KEY = "ftb.liveTeams";
 const KEY_MOMENTS_KEY = "ftb.keyMoments";
+const DISMISSED_INSIGHTS_KEY = "ftb.dismissedInsights";
 
 // Moments and bookmarks are timestamps into one specific match, so they are
 // stored per video id. Footage opened from disk or a URL has no id and shares
@@ -210,9 +211,25 @@ export const useBoardStore = create<BoardState>((set, get) => ({
   },
 
   insightMarkers: [],
-  setInsightMarkers: (insightMarkers) => set({ insightMarkers }),
-  dismissInsightMarker: (id) =>
-    set((s) => ({ insightMarkers: s.insightMarkers.filter((m) => m.id !== id) })),
+
+  // A dismissal is the coach saying "this one isn't worth my attention", so it
+  // has to outlive the page. Marker ids are derived deterministically from the
+  // analysis, so they still match after a reload.
+  setInsightMarkers: (markers) => {
+    const dismissed = new Set(
+      loadScoped<string>(DISMISSED_INSIGHTS_KEY, get().currentVideoId ?? LOCAL_SCOPE)
+    );
+    set({ insightMarkers: markers.filter((m) => !dismissed.has(m.id)) });
+  },
+
+  dismissInsightMarker: (id) => {
+    const scope = get().currentVideoId ?? LOCAL_SCOPE;
+    persistScoped(DISMISSED_INSIGHTS_KEY, scope, [
+      ...loadScoped<string>(DISMISSED_INSIGHTS_KEY, scope),
+      id,
+    ]);
+    set((s) => ({ insightMarkers: s.insightMarkers.filter((m) => m.id !== id) }));
+  },
 
   drawingMode: false,
   setDrawingMode: (on) => set({ drawingMode: on, selectedShapeId: on ? get().selectedShapeId : null }),
